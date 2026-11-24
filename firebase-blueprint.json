@@ -1,0 +1,178 @@
+{
+  "entities": {
+    "PlayerProfile": {
+      "title": "PlayerProfile",
+      "description": "Authenticated player profile and lifetime career stats for Chase of Love.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the player."
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60,
+          "description": "Public player display name."
+        },
+        "photoURL": {
+          "type": "string",
+          "maxLength": 512,
+          "description": "Optional profile avatar URL."
+        },
+        "highScore": {
+          "type": "integer",
+          "description": "Best single-run score achieved."
+        },
+        "bestDistance": {
+          "type": "integer",
+          "description": "Longest single-run distance in meters."
+        },
+        "totalHearts": {
+          "type": "integer",
+          "description": "Cumulative hearts collected across runs."
+        },
+        "totalRuns": {
+          "type": "integer",
+          "description": "Total completed runs."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when profile was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when profile was last updated."
+        }
+      },
+      "required": [
+        "uid",
+        "displayName",
+        "highScore",
+        "bestDistance",
+        "totalHearts",
+        "totalRuns",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "LeaderboardEntry": {
+      "title": "LeaderboardEntry",
+      "description": "Single best-score leaderboard record per authenticated player.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Owner Firebase Auth UID."
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60,
+          "description": "Runner display name."
+        },
+        "highScore": {
+          "type": "integer",
+          "description": "Best score posted to leaderboard."
+        },
+        "bestDistance": {
+          "type": "integer",
+          "description": "Distance achieved in meters."
+        },
+        "hearts": {
+          "type": "integer",
+          "description": "Hearts collected during the best run."
+        },
+        "isPublic": {
+          "type": "boolean",
+          "description": "Must be true to appear on the public runner leaderboard."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp."
+        }
+      },
+      "required": [
+        "uid",
+        "displayName",
+        "highScore",
+        "bestDistance",
+        "hearts",
+        "isPublic",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "GameRun": {
+      "title": "GameRun",
+      "description": "Individual run telemetry record owned by a player.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Owner Firebase Auth UID."
+        },
+        "score": {
+          "type": "integer",
+          "description": "Final run score."
+        },
+        "distance": {
+          "type": "integer",
+          "description": "Distance traveled in meters."
+        },
+        "hearts": {
+          "type": "integer",
+          "description": "Hearts collected in this run."
+        },
+        "maxMultiplier": {
+          "type": "integer",
+          "description": "Highest combo multiplier reached (1 to 5)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when run ended."
+        }
+      },
+      "required": [
+        "uid",
+        "score",
+        "distance",
+        "hearts",
+        "maxMultiplier",
+        "createdAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/players/{userId}": {
+      "schema": { "$ref": "#/entities/PlayerProfile" },
+      "description": "Owner-only player profile and career statistics."
+    },
+    "/leaderboard/{entryId}": {
+      "schema": { "$ref": "#/entities/LeaderboardEntry" },
+      "description": "Leaderboard entries keyed by player UID."
+    },
+    "/runs/{runId}": {
+      "schema": { "$ref": "#/entities/GameRun" },
+      "description": "Historical run records owned by the player."
+    }
+  }
+}

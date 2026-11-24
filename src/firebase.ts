@@ -1,0 +1,391 @@
+import { initializeApp } from 'firebase/app';
+import { getAuth, GoogleAuthProvider, signInWithPopup, signOut, User } from 'firebase/auth';
+import {
+  collection,
+  doc,
+  getDoc,
+  getDocFromServer,
+  getFirestore,
+  limit,
+  onSnapshot,
+  orderBy,
+  query,
+  serverTimestamp,
+  setDoc,
+  Timestamp,
+  Unsubscribe,
+  updateDoc,
+  where,
+} from 'firebase/firestore';
+import firebaseConfig from '../firebase-applet-config.json';
+
+const app = initializeApp(firebaseConfig);
+export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
+export const auth = getAuth(app);
+const googleProvider = new GoogleAuthProvider();
+
+export enum OperationType {
+  CREATE = 'create',
+  UPDATE = 'update',
+  DELETE = 'delete',
+  LIST = 'list',
+  GET = 'get',
+  WRITE = 'write',
+}
+
+export interface FirestoreErrorInfo {
+  error: string;
+  operationType: OperationType;
+  path: string | null;
+  authInfo: {
+    userId?: string | null;
+    email?: string | null;
+    emailVerified?: boolean | null;
+    isAnonymous?: boolean | null;
+    tenantId?: string | null;
+    providerInfo?: {
+      providerId?: string | null;
+      email?: string | null;
+    }[];
+  };
+}
+
+export function handleFirestoreError(
+  error: unknown,
+  operationType: OperationType,
+  path: string | null
+): never {
+  const errInfo: FirestoreErrorInfo = {
+    error: error instanceof Error ? error.message : String(error),
+    authInfo: {
+      userId: auth.currentUser?.uid,
+      email: auth.currentUser?.email,
+      emailVerified: auth.currentUser?.emailVerified,
+      isAnonymous: auth.currentUser?.isAnonymous,
+      tenantId: auth.currentUser?.tenantId,
+      providerInfo:
+        auth.currentUser?.providerData?.map((provider) => ({
+          providerId: provider.providerId,
+          email: provider.email,
+        })) || [],
+    },
+    operationType,
+    path,
+  };
+  console.error('Firestore Error: ', JSON.stringify(errInfo));
+  throw new Error(JSON.stringify(errInfo));
+}
+
+async function testConnection(): Promise<void> {
+  try {
+    await getDocFromServer(doc(db, 'test', 'connection'));
+  } catch (error) {
+    if (error instanceof Error && error.message.includes('the client is offline')) {
+      console.error('Please check your Firebase configuration.');
+    }
+  }
+}
+void testConnection();
+
+export interface PlayerProfile {
+  uid: string;
+  displayName: string;
+  photoURL?: string;
+  highScore: number;
+  bestDistance: number;
+  totalHearts: number;
+  totalRuns: number;
+}
+
+export interface LeaderboardEntry {
+  id: string;
+  uid: string;
+  displayName: string;
+  highScore: number;
+  bestDistance: number;
+  hearts: number;
+  isPublic: boolean;
+}
+
+export interface GameRunRecord {
+  id: string;
+  uid: string;
+  score: number;
+  distance: number;
+  hearts: number;
+  maxMultiplier: number;
+  createdAtMs: number;
+}
+
+function sanitizeDisplayName(raw: string | null | undefined): string {
+  const trimmed = (raw || 'Runner').trim().slice(0, 60);
+  return trimmed.length > 0 ? trimmed : 'Runner';
+}
+
+function sanitizePhotoUrl(raw: string | null | undefined): string | undefined {
+  if (!raw) return undefined;
+  const trimmed = raw.trim();
+  if (trimmed.length === 0 || trimmed.length > 512) return undefined;
+  return trimmed;
+}
+
+function clampInt(value: number, min: number, max: number): number {
+  const rounded = Math.round(Number.isFinite(value) ? value : min);
+  return Math.max(min, Math.min(max, rounded));
+}
+
+export async function signInWithGoogle(): Promise<User> {
+  const result = await signInWithPopup(auth, googleProvider);
+  return result.user;
+}
+
+export async function signOutPlayer(): Promise<void> {
+  await signOut(auth);
+}
+
+export async function ensurePlayerProfile(user: User): Promise<PlayerProfile> {
+  const path = `players/${user.uid}`;
+  const ref = doc(db, 'players', user.uid);
+  const displayName = sanitizeDisplayName(user.displayName || user.email?.split('@')[0]);
+  const photoURL = sanitizePhotoUrl(user.photoURL);
+
+  try {
+    const snap = await getDoc(ref);
+    if (snap.exists()) {
+      const data = snap.data();
+      return {
+        uid: user.uid,
+        displayName: String(data.displayName || displayName),
+        photoURL: typeof data.photoURL === 'string' ? data.photoURL : photoURL,
+        highScore: Number(data.highScore) || 0,
+        bestDistance: Number(data.bestDistance) || 0,
+        totalHearts: Number(data.totalHearts) || 0,
+        totalRuns: Number(data.totalRuns) || 0,
+      };
+    }
+
+    const payload: Record<string, unknown> = {
+      uid: user.uid,
+      displayName,
+      highScore: 0,
+      bestDistance: 0,
+      totalHearts: 0,
+      totalRuns: 0,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    };
+    if (photoURL) {
+      payload.photoURL = photoURL;
+    }
+
+    await setDoc(ref, payload);
+    return {
+      uid: user.uid,
+      displayName,
+      photoURL,
+      highScore: 0,
+      bestDistance: 0,
+      totalHearts: 0,
+      totalRuns: 0,
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function recordCompletedRun(
+  user: User,
+  run: { score: number; distance: number; hearts: number; maxMultiplier: number }
+): Promise<PlayerProfile> {
+  const safeScore = clampInt(run.score, 0, 10000000);
+  const safeDistance = clampInt(run.distance, 0, 1000000);
+  const safeHearts = clampInt(run.hearts, 0, 1000000);
+  const safeMultiplier = clampInt(run.maxMultiplier, 1, 5);
+  const displayName = sanitizeDisplayName(user.displayName || user.email?.split('@')[0]);
+  const photoURL = sanitizePhotoUrl(user.photoURL);
+
+  // 1. Append immutable GameRun record
+  const runId = `run_${user.uid.slice(0, 12)}_${Date.now()}_${Math.floor(Math.random() * 10000)}`;
+  const runPath = `runs/${runId}`;
+  try {
+    await setDoc(doc(db, 'runs', runId), {
+      uid: user.uid,
+      score: safeScore,
+      distance: safeDistance,
+      hearts: safeHearts,
+      maxMultiplier: safeMultiplier,
+      createdAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, runPath);
+  }
+
+  // 2. Update owner PlayerProfile
+  const playerPath = `players/${user.uid}`;
+  const playerRef = doc(db, 'players', user.uid);
+  let nextProfile: PlayerProfile;
+  try {
+    const snap = await getDoc(playerRef);
+    if (!snap.exists()) {
+      const payload: Record<string, unknown> = {
+        uid: user.uid,
+        displayName,
+        highScore: safeScore,
+        bestDistance: safeDistance,
+        totalHearts: safeHearts,
+        totalRuns: 1,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      };
+      if (photoURL) payload.photoURL = photoURL;
+      await setDoc(playerRef, payload);
+      nextProfile = {
+        uid: user.uid,
+        displayName,
+        photoURL,
+        highScore: safeScore,
+        bestDistance: safeDistance,
+        totalHearts: safeHearts,
+        totalRuns: 1,
+      };
+    } else {
+      const prev = snap.data();
+      const prevHigh = Number(prev.highScore) || 0;
+      const prevDist = Number(prev.bestDistance) || 0;
+      const prevHearts = Number(prev.totalHearts) || 0;
+      const prevRuns = Number(prev.totalRuns) || 0;
+
+      const nextHigh = clampInt(Math.max(prevHigh, safeScore), 0, 10000000);
+      const nextDist = clampInt(Math.max(prevDist, safeDistance), 0, 1000000);
+      const nextHearts = clampInt(prevHearts + safeHearts, 0, 10000000);
+      const nextRuns = clampInt(prevRuns + 1, 0, 1000000);
+
+      const updatePayload: Record<string, unknown> = {
+        displayName,
+        highScore: nextHigh,
+        bestDistance: nextDist,
+        totalHearts: nextHearts,
+        totalRuns: nextRuns,
+        updatedAt: serverTimestamp(),
+      };
+      if (photoURL) updatePayload.photoURL = photoURL;
+
+      await updateDoc(playerRef, updatePayload);
+      nextProfile = {
+        uid: user.uid,
+        displayName,
+        photoURL,
+        highScore: nextHigh,
+        bestDistance: nextDist,
+        totalHearts: nextHearts,
+        totalRuns: nextRuns,
+      };
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, playerPath);
+  }
+
+  // 3. Upsert LeaderboardEntry if new personal high score or first entry
+  const lbPath = `leaderboard/${user.uid}`;
+  const lbRef = doc(db, 'leaderboard', user.uid);
+  try {
+    const lbSnap = await getDoc(lbRef);
+    if (!lbSnap.exists()) {
+      await setDoc(lbRef, {
+        uid: user.uid,
+        displayName,
+        highScore: safeScore,
+        bestDistance: safeDistance,
+        hearts: safeHearts,
+        isPublic: true,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      const prevLbScore = Number(lbSnap.data().highScore) || 0;
+      if (safeScore >= prevLbScore) {
+        await updateDoc(lbRef, {
+          displayName,
+          highScore: safeScore,
+          bestDistance: safeDistance,
+          hearts: safeHearts,
+          updatedAt: serverTimestamp(),
+        });
+      }
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, lbPath);
+  }
+
+  return nextProfile;
+}
+
+export function subscribeLeaderboard(
+  onData: (entries: LeaderboardEntry[]) => void,
+  onError: (err: unknown) => void
+): Unsubscribe {
+  const path = 'leaderboard';
+  const q = query(
+    collection(db, path),
+    where('highScore', '>=', 0),
+    orderBy('highScore', 'desc'),
+    limit(10)
+  );
+
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      const entries: LeaderboardEntry[] = snapshot.docs.map((d) => {
+        const data = d.data();
+        return {
+          id: d.id,
+          uid: String(data.uid || d.id),
+          displayName: String(data.displayName || 'Runner'),
+          highScore: Number(data.highScore) || 0,
+          bestDistance: Number(data.bestDistance) || 0,
+          hearts: Number(data.hearts) || 0,
+          isPublic: Boolean(data.isPublic),
+        };
+      });
+      onData(entries);
+    },
+    (error) => {
+      onError(error);
+      handleFirestoreError(error, OperationType.LIST, path);
+    }
+  );
+}
+
+export function subscribeRecentRuns(
+  uid: string,
+  onData: (runs: GameRunRecord[]) => void,
+  onError: (err: unknown) => void
+): Unsubscribe {
+  const path = 'runs';
+  const q = query(collection(db, path), where('uid', '==', uid), limit(15));
+
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      const list: GameRunRecord[] = snapshot.docs.map((d) => {
+        const data = d.data();
+        const ts = data.createdAt instanceof Timestamp ? data.createdAt.toMillis() : 0;
+        return {
+          id: d.id,
+          uid: String(data.uid || uid),
+          score: Number(data.score) || 0,
+          distance: Number(data.distance) || 0,
+          hearts: Number(data.hearts) || 0,
+          maxMultiplier: Number(data.maxMultiplier) || 1,
+          createdAtMs: ts,
+        };
+      });
+      list.sort((a, b) => b.createdAtMs - a.createdAtMs);
+      onData(list.slice(0, 5));
+    },
+    (error) => {
+      onError(error);
+      handleFirestoreError(error, OperationType.LIST, path);
+    }
+  );
+}

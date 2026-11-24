@@ -1,0 +1,6 @@
+{
+  "name": "Chase of Love",
+  "description": "A vibrant 3D endless runner where you sprint through Sunset Boulevard dodging city traffic and collecting hearts to return a dropped love letter.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

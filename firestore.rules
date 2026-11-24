@@ -1,0 +1,238 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global Safety Net (Default Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Core Primitives
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isVerifiedUser() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    // Validation Blueprint: PlayerProfile
+    function isValidPlayerProfile(data) {
+      return data.keys().hasAll([
+        'uid',
+        'displayName',
+        'highScore',
+        'bestDistance',
+        'totalHearts',
+        'totalRuns',
+        'createdAt',
+        'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'uid',
+        'displayName',
+        'photoURL',
+        'highScore',
+        'bestDistance',
+        'totalHearts',
+        'totalRuns',
+        'createdAt',
+        'updatedAt'
+      ]) &&
+      data.uid is string &&
+      isValidId(data.uid) &&
+      data.uid == request.auth.uid &&
+      data.displayName is string &&
+      data.displayName.size() >= 1 &&
+      data.displayName.size() <= 60 &&
+      (!('photoURL' in data) || (data.photoURL is string && data.photoURL.size() <= 512)) &&
+      data.highScore is int &&
+      data.highScore >= 0 &&
+      data.highScore <= 10000000 &&
+      data.bestDistance is int &&
+      data.bestDistance >= 0 &&
+      data.bestDistance <= 1000000 &&
+      data.totalHearts is int &&
+      data.totalHearts >= 0 &&
+      data.totalHearts <= 10000000 &&
+      data.totalRuns is int &&
+      data.totalRuns >= 0 &&
+      data.totalRuns <= 1000000 &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp;
+    }
+
+    // Validation Blueprint: LeaderboardEntry
+    function isValidLeaderboardEntry(data) {
+      return data.keys().hasAll([
+        'uid',
+        'displayName',
+        'highScore',
+        'bestDistance',
+        'hearts',
+        'isPublic',
+        'createdAt',
+        'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'uid',
+        'displayName',
+        'highScore',
+        'bestDistance',
+        'hearts',
+        'isPublic',
+        'createdAt',
+        'updatedAt'
+      ]) &&
+      data.uid is string &&
+      isValidId(data.uid) &&
+      data.uid == request.auth.uid &&
+      data.displayName is string &&
+      data.displayName.size() >= 1 &&
+      data.displayName.size() <= 60 &&
+      data.highScore is int &&
+      data.highScore >= 0 &&
+      data.highScore <= 10000000 &&
+      data.bestDistance is int &&
+      data.bestDistance >= 0 &&
+      data.bestDistance <= 1000000 &&
+      data.hearts is int &&
+      data.hearts >= 0 &&
+      data.hearts <= 1000000 &&
+      data.isPublic is bool &&
+      data.isPublic == true &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp;
+    }
+
+    // Validation Blueprint: GameRun
+    function isValidGameRun(data) {
+      return data.keys().hasAll([
+        'uid',
+        'score',
+        'distance',
+        'hearts',
+        'maxMultiplier',
+        'createdAt'
+      ]) &&
+      data.keys().hasOnly([
+        'uid',
+        'score',
+        'distance',
+        'hearts',
+        'maxMultiplier',
+        'createdAt'
+      ]) &&
+      data.uid is string &&
+      isValidId(data.uid) &&
+      data.uid == request.auth.uid &&
+      data.score is int &&
+      data.score >= 0 &&
+      data.score <= 10000000 &&
+      data.distance is int &&
+      data.distance >= 0 &&
+      data.distance <= 1000000 &&
+      data.hearts is int &&
+      data.hearts >= 0 &&
+      data.hearts <= 1000000 &&
+      data.maxMultiplier is int &&
+      data.maxMultiplier >= 1 &&
+      data.maxMultiplier <= 5 &&
+      data.createdAt is timestamp;
+    }
+
+    // /players/{userId}: Owner-only profile and stats
+    match /players/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+      allow list: if false;
+
+      allow create: if isOwner(userId) &&
+        isValidId(userId) &&
+        isValidPlayerProfile(incoming()) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isOwner(userId) &&
+        isValidId(userId) &&
+        isValidPlayerProfile(incoming()) &&
+        incoming().uid == existing().uid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          // Action: Update Career Stats & Profile
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'displayName',
+            'photoURL',
+            'highScore',
+            'bestDistance',
+            'totalHearts',
+            'totalRuns',
+            'updatedAt'
+          ])
+        );
+
+      allow delete: if false;
+    }
+
+    // /leaderboard/{entryId}: Keyed by player UID
+    match /leaderboard/{entryId} {
+      allow get: if isSignedIn() && isValidId(entryId) && existing().isPublic == true;
+      allow list: if isSignedIn() && resource.data.highScore >= 0;
+
+      allow create: if isOwner(entryId) &&
+        isValidId(entryId) &&
+        isValidLeaderboardEntry(incoming()) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isOwner(entryId) &&
+        isValidId(entryId) &&
+        isValidLeaderboardEntry(incoming()) &&
+        incoming().uid == existing().uid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          // Action: Update High Score Entry
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'displayName',
+            'highScore',
+            'bestDistance',
+            'hearts',
+            'updatedAt'
+          ])
+        );
+
+      allow delete: if isOwner(entryId) && isValidId(entryId);
+    }
+
+    // /runs/{runId}: Owner-only run telemetry log
+    match /runs/{runId} {
+      allow get: if isSignedIn() && isValidId(runId) && existing().uid == request.auth.uid;
+      allow list: if isSignedIn() && resource.data.uid == request.auth.uid;
+
+      allow create: if isVerifiedUser() &&
+        isValidId(runId) &&
+        isValidGameRun(incoming()) &&
+        incoming().createdAt == request.time;
+
+      allow update: if false;
+      allow delete: if false;
+    }
+  }
+}
