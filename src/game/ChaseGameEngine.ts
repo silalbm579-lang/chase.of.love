@@ -802,10 +802,10 @@ export class ChaseGameEngine {
     this.menuSwoopBoyRotY = this.boy.root.rotation.y;
     this.menuSwoopTimer = this.menuSwoopDuration;
     this.phase = 'start';
-    this.timeOfDay = 'day';
+    this.timeOfDay = 'sunset';
     this.applyLevelTheme(null, true, false);
     this.girl.root.visible = true;
-    this.girl.root.position.set(0, 0, -24);
+    this.girl.root.position.set(0, 0, -21);
     this.emitHud();
   }
 
@@ -2612,13 +2612,17 @@ export class ChaseGameEngine {
           this.boy.hairBounceGroup.rotation.x = -0.02 + Math.sin(bMenuCycle * 2 - 0.6) * 0.06;
         }
 
-        // Slow cinematic panoramic camera sweep over the 3D boulevard & skyline
-        const targetPanX = Math.sin(elapsed * 0.2) * 4.2;
-        const targetPanY = 3.75 + Math.sin(elapsed * 0.15) * 1.1;
-        const targetPanZ = 8.1 + Math.cos(elapsed * 0.17) * 2.1;
-        const targetLookX = Math.sin(elapsed * 0.14) * 2.1;
-        const targetLookY = 2.05 + Math.cos(elapsed * 0.14) * 0.3;
-        const targetLookZ = -34;
+        const menuShadowScale = THREE.MathUtils.clamp(1.0 - bBounce * 0.25, 0.75, 1.0);
+        this.boy.shadowPlane.scale.set(menuShadowScale, menuShadowScale * 1.15, 1);
+        (this.boy.shadowPlane.material as THREE.MeshBasicMaterial).opacity = 0.92;
+
+        // Slow cinematic panoramic camera sweep framing the running boy & girl cleanly in the middle viewport
+        const targetPanX = Math.sin(elapsed * 0.22) * 3.1;
+        const targetPanY = 2.25 + Math.sin(elapsed * 0.16) * 0.48;
+        const targetPanZ = 5.45 + Math.cos(elapsed * 0.18) * 1.05;
+        const targetLookX = Math.sin(elapsed * 0.15) * 0.9;
+        const targetLookY = 0.78 + Math.cos(elapsed * 0.15) * 0.18;
+        const targetLookZ = -9;
 
         if (this.menuSwoopTimer > 0) {
           this.menuSwoopTimer = Math.max(0, this.menuSwoopTimer - dt);
@@ -2649,9 +2653,9 @@ export class ChaseGameEngine {
             THREE.MathUtils.lerp(this.menuSwoopStartLook.y, targetLookY, eased),
             THREE.MathUtils.lerp(this.menuSwoopStartLook.z, targetLookZ, eased)
           );
-          this.camera.rotation.z = Math.sin(p * Math.PI) * -0.045 + Math.sin(elapsed * 0.2) * -0.025 * eased;
+          this.camera.rotation.z = Math.sin(p * Math.PI) * -0.045 + Math.sin(elapsed * 0.2) * -0.02 * eased;
 
-          const swoopFov = THREE.MathUtils.lerp(this.menuSwoopStartFov, 70, eased) + Math.sin(p * Math.PI) * 6.5;
+          const swoopFov = THREE.MathUtils.lerp(this.menuSwoopStartFov, 60, eased) + Math.sin(p * Math.PI) * 5.5;
           if (Math.abs(this.camera.fov - swoopFov) > 0.05) {
             this.camera.fov = swoopFov;
             this.camera.updateProjectionMatrix();
@@ -2663,9 +2667,9 @@ export class ChaseGameEngine {
           this.camera.position.set(targetPanX, targetPanY, targetPanZ);
           this.menuCamPos.copy(this.camera.position);
           this.camera.lookAt(targetLookX, targetLookY, targetLookZ);
-          this.camera.rotation.z = Math.sin(elapsed * 0.2) * -0.025;
-          if (Math.abs(this.camera.fov - 70) > 0.05) {
-            this.camera.fov = THREE.MathUtils.lerp(this.camera.fov, 70, 1 - Math.exp(-8 * dt));
+          this.camera.rotation.z = Math.sin(elapsed * 0.2) * -0.02;
+          if (Math.abs(this.camera.fov - 60) > 0.05) {
+            this.camera.fov = THREE.MathUtils.lerp(this.camera.fov, 60, 1 - Math.exp(-8 * dt));
             this.camera.updateProjectionMatrix();
           }
         }

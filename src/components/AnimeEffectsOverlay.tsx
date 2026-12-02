@@ -7,6 +7,7 @@ interface AnimeEffectsOverlayProps {
   cameraView: CameraViewMode;
   timeOfDay: TimeOfDay;
   isLoading: boolean;
+  hasOpenModal?: boolean;
 }
 
 interface PetalSpec {
@@ -94,10 +95,12 @@ export function AnimeEffectsOverlay({
   cameraView,
   timeOfDay,
   isLoading,
+  hasOpenModal = false,
 }: AnimeEffectsOverlayProps) {
   const showPetals =
     isLoading || phase === 'loading' || phase === 'start' || phase === 'playing' || phase === 'levelcomplete';
-  const activePetals = timeOfDay === 'sunset' || isLoading ? SAKURA_PETALS : SAKURA_PETALS.slice(0, 14);
+  const activePetals =
+    phase === 'start' || timeOfDay === 'sunset' || isLoading ? SAKURA_PETALS : SAKURA_PETALS.slice(0, 14);
 
   // In Night mode, bright white edge streak lines stay active across the run to heighten speed perception
   const isNight = timeOfDay === 'night';
@@ -113,10 +116,13 @@ export function AnimeEffectsOverlay({
         ? 0.16 + speedRatio * 0.62
         : 0;
 
+  const layerZClass =
+    (phase === 'start' || isLoading) && !hasOpenModal ? 'z-35' : 'z-10';
+
   return (
     <div
       aria-hidden="true"
-      className="pointer-events-none absolute inset-0 z-10 overflow-hidden"
+      className={`pointer-events-none absolute inset-0 ${layerZClass} overflow-hidden`}
     >
       {/* Subtle anime-style cherry blossom petals drifting across the viewport (heavy during Anime Sunset) */}
       {showPetals &&

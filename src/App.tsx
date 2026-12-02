@@ -28,6 +28,7 @@ import {
 import { AnimeEffectsOverlay } from './components/AnimeEffectsOverlay';
 import { CutsceneOverlay } from './components/CutsceneOverlay';
 import { GameOverModal } from './components/GameOverModal';
+import { GameTitleLogo } from './components/GameTitleLogo';
 import { LeaderboardModal } from './components/LeaderboardModal';
 import { LevelSelectModal } from './components/LevelSelectModal';
 import { LoadingScreen } from './components/LoadingScreen';
@@ -380,6 +381,9 @@ export default function App() {
         cameraView={cameraView}
         timeOfDay={hud.timeOfDay}
         isLoading={isLoading}
+        hasOpenModal={
+          showLeaderboard || showLevelSelect || showWeddingSlideshow || showShop
+        }
       />
 
       {/* Cinematic 3D Sunset City & Hero Running Loading Intro */}
@@ -764,30 +768,25 @@ export default function App() {
         !showWeddingSlideshow &&
         !showShop && (
           <div className="animate-menu-enter pointer-events-none absolute inset-0 z-30 flex flex-col justify-between">
-            {/* Subtle edge scrims so HUD stays razor-sharp over Day/Sunset/Night without hiding 3D center */}
+            {/* Subtle edge scrims so Title Logo & HUD stay razor-sharp over Day/Sunset/Night without hiding 3D center */}
             <div
               aria-hidden="true"
-              className="pointer-events-none absolute inset-x-0 top-0 h-36 bg-gradient-to-b from-[#12071b]/78 via-[#12071b]/32 to-transparent"
+              className="pointer-events-none absolute inset-x-0 top-0 h-56 bg-gradient-to-b from-[#12071b]/82 via-[#12071b]/36 to-transparent"
             />
             <div
               aria-hidden="true"
               className="pointer-events-none absolute inset-x-0 bottom-0 h-52 bg-gradient-to-t from-[#12071b]/88 via-[#12071b]/42 to-transparent"
             />
 
-            {/* Top HUD Row: Brand/Audio (Left) · Level Indicator (Center) · Coin Balance (Right) */}
-            <header className="relative z-10 grid grid-cols-3 items-start gap-2 p-4 sm:p-6">
-              {/* Top-Left: Stylized Game Title & Quick Audio/Account Icons */}
-              <div className="pointer-events-auto flex flex-col items-start gap-2.5">
-                <div>
-                  <h1 className="font-display text-xl font-extrabold tracking-tight text-white drop-shadow-[0_2px_10px_rgba(0,0,0,0.65)] sm:text-3xl">
-                    Chase of Love
-                  </h1>
-                  {bestScore > 0 && (
-                    <div className="font-mono-tabular text-xs font-semibold text-amber-200/95 drop-shadow-[0_1px_6px_rgba(0,0,0,0.8)]">
-                      Best {bestScore.toLocaleString()}
-                    </div>
-                  )}
-                </div>
+            {/* Top HUD Row: Audio/Account (Left) · Level Indicator (Center) · Coin Balance (Right) */}
+            <header className="relative z-10 grid grid-cols-3 items-start gap-2 p-4 pb-1 sm:p-6 sm:pb-2">
+              {/* Top-Left: Quick Audio/Account Icons + Personal Best */}
+              <div className="pointer-events-auto flex flex-col items-start gap-2">
+                {bestScore > 0 && (
+                  <div className="font-mono-tabular text-xs font-semibold text-amber-200/95 drop-shadow-[0_1px_6px_rgba(0,0,0,0.85)]">
+                    Best {bestScore.toLocaleString()}
+                  </div>
+                )}
 
                 <div className="flex items-center gap-2">
                   <button
@@ -876,8 +875,16 @@ export default function App() {
               </div>
             </header>
 
+            {/* Upper-Center Premium Game Title Logo Above Creator Credit */}
+            <div className="relative z-10 flex justify-center px-4 pt-1 sm:pt-2">
+              <GameTitleLogo variant="menu" />
+            </div>
+
+            {/* Open Center Stage for Live 3D Running Boy & Girl over Sunset Boulevard */}
+            <div className="flex-1" aria-hidden="true" />
+
             {/* Bottom Controls: Center Massive Glowing PLAY + Glowing Action Icons · Bottom-Right Camera Toggle */}
-            <footer className="relative z-10 flex items-end justify-between p-5 sm:p-7">
+            <footer className="relative z-10 flex items-end justify-between p-5 pt-2 sm:p-7 sm:pt-2">
               {/* Left spacer to keep PLAY anchored dead-center */}
               <div className="w-12 shrink-0 sm:w-14" aria-hidden="true" />
 

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { GameTitleLogo } from './GameTitleLogo';
 
 interface LoadingScreenProps {
   onSwoopStart: () => void;
@@ -75,26 +76,9 @@ export function LoadingScreen({ onSwoopStart, onComplete }: LoadingScreenProps) 
         className="pointer-events-none absolute inset-x-0 bottom-0 h-44 bg-gradient-to-t from-[#12061c]/88 via-[#12061c]/44 to-transparent"
       />
 
-      {/* Upper Sky Hero Credits: Glowing Neon Pulse Typography (Unboxed over Sunset Horizon) */}
-      <header className="relative z-10 flex flex-col items-center px-5 pt-7 text-center sm:pt-10">
-        <div
-          className="font-display text-[11px] font-bold tracking-[0.34em] text-cyan-200 sm:text-xs"
-          style={{
-            textShadow: '0 0 12px rgba(34, 211, 238, 0.85), 0 2px 6px rgba(10, 4, 20, 0.9)',
-          }}
-        >
-          CREATED BY
-        </div>
-
-        <h1 className="font-graffiti animate-neon-text-pulse mt-1.5 -skew-x-6 select-none bg-gradient-to-r from-cyan-300 via-pink-400 to-amber-300 bg-clip-text text-4xl leading-none tracking-wider text-transparent sm:text-6xl">
-          ADWAITH.SI
-        </h1>
-
-        <div className="mt-3 sm:mt-3.5">
-          <span className="font-graffiti animate-neon-partner-pulse inline-block -skew-x-6 text-sm tracking-[0.18em] text-amber-300 sm:text-lg">
-            PARTNER: ASWINLAL
-          </span>
-        </div>
+      {/* Upper Sky Hero Title Logo + Creator Credits over Sunset Horizon */}
+      <header className="relative z-10 flex flex-col items-center px-5 pt-6 text-center sm:pt-9">
+        <GameTitleLogo variant="loading" />
       </header>
 
       {/* Center Viewport Left Completely Open for Live 3D Running Character & Sunset Sakura City */}

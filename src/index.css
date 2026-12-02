@@ -171,6 +171,7 @@
   .animate-play-cta,
   .animate-neon-text-pulse,
   .animate-neon-partner-pulse,
+  .animate-logo-neon-pulse,
   .animate-menu-enter {
     animation: none;
   }
@@ -279,4 +280,18 @@
   animation: menu-enter 420ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
 
+@keyframes logo-neon-pulse {
+  0%,
+  100% {
+    filter: drop-shadow(0 3px 0 #1b0a2a) drop-shadow(0 0 14px rgba(244, 114, 182, 0.72)) drop-shadow(0 0 32px rgba(34, 211, 238, 0.45));
+    transform: scale(1);
+  }
+  50% {
+    filter: drop-shadow(0 3px 0 #1b0a2a) drop-shadow(0 0 24px rgba(244, 114, 182, 0.98)) drop-shadow(0 0 48px rgba(34, 211, 238, 0.72));
+    transform: scale(1.016);
+  }
+}
 
+.animate-logo-neon-pulse {
+  animation: logo-neon-pulse 2.4s ease-in-out infinite;
+}
