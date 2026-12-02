@@ -1,60 +1,44 @@
 import { useEffect, useRef, useState } from 'react';
-import { LoadingSubwayScene } from '../game/LoadingSubwayScene';
 
 interface LoadingScreenProps {
+  onSwoopStart: () => void;
   onComplete: () => void;
 }
 
-const STATUS_MESSAGES = [
-  'WARMING UP SUNSET TRACKS...',
-  'CHARGING NEON BOOSTERS...',
-  'GET READY TO RUN!',
-];
-
-export function LoadingScreen({ onComplete }: LoadingScreenProps) {
-  const canvasMountRef = useRef<HTMLDivElement | null>(null);
-  const sceneRef = useRef<LoadingSubwayScene | null>(null);
+export function LoadingScreen({ onSwoopStart, onComplete }: LoadingScreenProps) {
   const completedRef = useRef(false);
-
   const [progress, setProgress] = useState(0);
   const [fadingOut, setFadingOut] = useState(false);
 
   useEffect(() => {
-    const mount = canvasMountRef.current;
-    if (!mount) return;
-    const subwayScene = new LoadingSubwayScene(mount);
-    sceneRef.current = subwayScene;
-
-    return () => {
-      subwayScene.dispose();
-      sceneRef.current = null;
-    };
-  }, []);
-
-  useEffect(() => {
-    const durationMs = 3000;
+    const durationMs = 2400;
     const startTime = performance.now();
     let rafId = 0;
     let fadeTimeout = 0;
 
+    const triggerExit = () => {
+      if (completedRef.current) return;
+      completedRef.current = true;
+      setProgress(100);
+      onSwoopStart();
+      setFadingOut(true);
+      fadeTimeout = window.setTimeout(() => {
+        onComplete();
+      }, 450);
+    };
+
     const step = (now: number) => {
       const elapsed = now - startTime;
       const linear = Math.min(1, elapsed / durationMs);
-      // Smooth ease-out curve with authentic micro-pauses feel while guaranteed to finish
       const eased = 1 - Math.pow(1 - linear, 2.2);
       const pct = Math.min(100, Math.round(eased * 100));
 
       setProgress(pct);
-      sceneRef.current?.setProgress(eased);
 
       if (linear < 1) {
         rafId = requestAnimationFrame(step);
-      } else if (!completedRef.current) {
-        completedRef.current = true;
-        setFadingOut(true);
-        fadeTimeout = window.setTimeout(() => {
-          onComplete();
-        }, 550);
+      } else {
+        triggerExit();
       }
     };
 
@@ -62,115 +46,111 @@ export function LoadingScreen({ onComplete }: LoadingScreenProps) {
 
     // Failsafe guarantee so the loading screen can never get stuck
     const hardTimeout = window.setTimeout(() => {
-      if (!completedRef.current) {
-        completedRef.current = true;
-        setProgress(100);
-        setFadingOut(true);
-        fadeTimeout = window.setTimeout(() => {
-          onComplete();
-        }, 450);
-      }
-    }, 3800);
+      triggerExit();
+    }, 3200);
 
     return () => {
       cancelAnimationFrame(rafId);
       clearTimeout(fadeTimeout);
       clearTimeout(hardTimeout);
     };
-  }, [onComplete]);
-
-  const statusMessage =
-    progress < 38
-      ? STATUS_MESSAGES[0]
-      : progress < 72
-        ? STATUS_MESSAGES[1]
-        : STATUS_MESSAGES[2];
+  }, [onSwoopStart, onComplete]);
 
   return (
     <div
-      className={`fixed inset-0 z-50 flex flex-col justify-between overflow-hidden bg-[#090514] transition-opacity duration-500 ${
-        fadingOut ? 'pointer-events-none opacity-0' : 'opacity-100'
+      className={`pointer-events-none fixed inset-0 z-30 flex flex-col justify-between overflow-hidden transition-all duration-450 ease-out ${
+        fadingOut ? 'scale-[1.03] opacity-0' : 'scale-100 opacity-100'
       }`}
       role="status"
       aria-live="polite"
       aria-label={`Loading game, ${progress}%`}
     >
-      {/* 3D Urban Graffiti Subway Station Canvas */}
-      <div ref={canvasMountRef} className="absolute inset-0 h-full w-full" />
-
-      {/* Subtle Edge Contrast Vignette (No backdrop-filter over WebGL) */}
+      {/* Subtle Top & Bottom Edge Scrims (Center 3D character & Sunset City remain 100% unobstructed) */}
       <div
-        className="pointer-events-none absolute inset-0"
-        style={{
-          background:
-            'radial-gradient(circle at 50% 45%, rgba(9, 5, 20, 0.12) 0%, rgba(9, 5, 20, 0.72) 85%, rgba(6, 3, 14, 0.92) 100%)',
-        }}
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-x-0 top-0 h-52 bg-gradient-to-b from-[#14071f]/78 via-[#14071f]/32 to-transparent"
+      />
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-x-0 bottom-0 h-44 bg-gradient-to-t from-[#12061c]/88 via-[#12061c]/44 to-transparent"
       />
 
-      {/* Top Accent Bar */}
-      <div className="relative z-10 flex items-center justify-between px-5 pt-5 sm:px-8 sm:pt-6">
-        <div className="text-xs font-semibold tracking-widest text-cyan-300/90">
-          CHASE OF LOVE · METRO EDITION
+      {/* Upper Sky Hero Credits: Glowing Neon Pulse Typography (Unboxed over Sunset Horizon) */}
+      <header className="relative z-10 flex flex-col items-center px-5 pt-7 text-center sm:pt-10">
+        <div
+          className="font-display text-[11px] font-bold tracking-[0.34em] text-cyan-200 sm:text-xs"
+          style={{
+            textShadow: '0 0 12px rgba(34, 211, 238, 0.85), 0 2px 6px rgba(10, 4, 20, 0.9)',
+          }}
+        >
+          CREATED BY
         </div>
-        <div className="font-mono-tabular text-xs font-semibold text-orange-300/90">
-          3D RUNNER
+
+        <h1 className="font-graffiti animate-neon-text-pulse mt-1.5 -skew-x-6 select-none bg-gradient-to-r from-cyan-300 via-pink-400 to-amber-300 bg-clip-text text-4xl leading-none tracking-wider text-transparent sm:text-6xl">
+          ADWAITH.SI
+        </h1>
+
+        <div className="mt-3 sm:mt-3.5">
+          <span className="font-graffiti animate-neon-partner-pulse inline-block -skew-x-6 text-sm tracking-[0.18em] text-amber-300 sm:text-lg">
+            PARTNER: ASWINLAL
+          </span>
         </div>
-      </div>
+      </header>
 
-      {/* Center Hero Graffiti Creator & Partner Lockup */}
-      <div className="relative z-10 flex flex-1 flex-col items-center justify-center px-4 text-center">
-        <div className="animate-float-slow w-full max-w-2xl rounded-2xl border border-white/15 bg-[#0e071e]/78 px-5 py-7 shadow-[0_0_60px_rgba(176,38,255,0.28)] sm:px-10 sm:py-9">
-          <div className="text-xs font-bold tracking-[0.26em] text-cyan-300 sm:text-sm">
-            CREATED BY
-          </div>
+      {/* Center Viewport Left Completely Open for Live 3D Running Character & Sunset Sakura City */}
+      <div className="flex-1" aria-hidden="true" />
 
-          <h1
-            className="font-graffiti mt-2 -skew-x-6 select-none bg-gradient-to-r from-[#00e5ff] via-[#c026d3] to-[#ff6b1a] bg-clip-text text-4xl leading-none tracking-wider text-transparent sm:text-6xl md:text-7xl"
+      {/* Bottom Sleek Futuristic Neon Line Loading Bar */}
+      <footer className="relative z-10 mx-auto w-full max-w-xl px-6 pb-8 sm:px-8 sm:pb-11">
+        <div className="flex items-end justify-between gap-4">
+          <span
+            className="font-display text-xs font-extrabold tracking-[0.22em] text-cyan-200 sm:text-sm"
             style={{
-              filter: 'drop-shadow(0 4px 0 #140826) drop-shadow(0 0 18px rgba(0, 229, 255, 0.55))',
+              textShadow:
+                '0 0 12px rgba(34, 211, 238, 0.9), 0 0 24px rgba(244, 63, 94, 0.45), 0 2px 4px rgba(10, 4, 20, 0.9)',
             }}
           >
-            ADWAITH.SI
-          </h1>
-
-          <div className="mt-4 inline-block -skew-x-6 rounded-lg border border-orange-400/45 bg-[#1b0d33]/90 px-4 py-1.5 shadow-[0_0_24px_rgba(255,107,26,0.3)] sm:mt-5 sm:px-6 sm:py-2">
-            <span
-              className="font-graffiti text-base tracking-wider text-orange-300 sm:text-xl md:text-2xl"
-              style={{
-                textShadow: '0 2px 0 #140826, 0 0 12px rgba(255, 107, 26, 0.7)',
-              }}
-            >
-              PARTNER: ASWINLAL
-            </span>
-          </div>
+            WARMING UP SUNSET TRACKS...
+          </span>
+          <span
+            className="font-mono-tabular text-sm font-bold text-amber-300 sm:text-base"
+            style={{
+              textShadow: '0 0 12px rgba(251, 191, 36, 0.85), 0 2px 4px rgba(10, 4, 20, 0.9)',
+            }}
+          >
+            {progress}%
+          </span>
         </div>
-      </div>
 
-      {/* Bottom Animated Loading Progress Bar */}
-      <div className="relative z-10 mx-auto w-full max-w-xl px-5 pb-7 sm:px-8 sm:pb-10">
-        <div className="rounded-2xl border border-white/15 bg-[#0e071e]/86 p-4 shadow-[0_0_40px_rgba(0,229,255,0.18)] sm:p-5">
-          <div className="flex items-center justify-between gap-3">
-            <span className="font-graffiti text-xs tracking-wider text-cyan-200 sm:text-sm">
-              {statusMessage}
-            </span>
-            <span className="font-mono-tabular text-base font-bold text-orange-300 sm:text-lg">
-              {progress}%
-            </span>
-          </div>
-
-          <div className="relative mt-3 h-4 w-full overflow-hidden rounded-full border border-white/15 bg-[#1a1030]">
-            <div
-              className="relative h-full overflow-hidden rounded-full bg-gradient-to-r from-[#00e5ff] via-[#b026ff] to-[#ff6b1a] transition-[width] duration-75"
-              style={{
-                width: `${progress}%`,
-                boxShadow: '0 0 18px rgba(0, 229, 255, 0.65), 0 0 28px rgba(255, 107, 26, 0.45)',
-              }}
-            >
-              <div className="animate-loading-sheen absolute inset-y-0 w-1/2 bg-gradient-to-r from-transparent via-white/45 to-transparent" />
+        {/* Sleek Neon Laser Rail */}
+        <div className="relative mt-3 h-[4px] w-full overflow-visible rounded-full bg-white/15">
+          <div
+            className="relative h-full rounded-full bg-gradient-to-r from-cyan-300 via-fuchsia-400 to-amber-300 transition-[width] duration-75"
+            style={{
+              width: `${progress}%`,
+              boxShadow:
+                '0 0 14px rgba(34, 211, 238, 0.95), 0 0 28px rgba(244, 63, 94, 0.72), 0 0 42px rgba(251, 191, 36, 0.45)',
+            }}
+          >
+            <div className="animate-loading-sheen absolute inset-0 overflow-hidden rounded-full">
+              <div className="h-full w-1/2 bg-gradient-to-r from-transparent via-white/75 to-transparent" />
             </div>
           </div>
+
+          {/* Glowing Leading Neon Photon Tip */}
+          {progress > 1 && progress < 100 && (
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute top-1/2 h-2.5 w-4 -translate-x-1/2 -translate-y-1/2 rounded-full bg-white"
+              style={{
+                left: `${progress}%`,
+                boxShadow:
+                  '0 0 14px #ffffff, 0 0 24px rgba(34, 211, 238, 1), 0 0 36px rgba(244, 63, 94, 0.9)',
+              }}
+            />
+          )}
         </div>
-      </div>
+      </footer>
     </div>
   );
 }

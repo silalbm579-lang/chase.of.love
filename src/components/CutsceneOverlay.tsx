@@ -1,5 +1,6 @@
-import { ArrowRight, Heart, Map, Sparkles } from 'lucide-react';
+import { ArrowRight, Check, Heart, Map, Sparkles } from 'lucide-react';
 import { LevelConfig, MODE_INFO } from '../game/levels';
+import { getMissionItemLabel } from '../game/models';
 import { ScreenPoint } from '../game/types';
 
 interface CutsceneOverlayProps {
@@ -90,6 +91,7 @@ export function CutsceneOverlay({
   const modeInfo = MODE_INFO[level.mode];
   const isFinaleProposal = level.id === 30 || level.ending.mood === 'proposal_yes';
   const bubble = getActiveBubble(level, cutsceneTime, boyScreen, girlScreen);
+  const missionItemName = getMissionItemLabel(level.ending.prop);
 
   return (
     <div className="pointer-events-none absolute inset-0 z-30 overflow-hidden">
@@ -101,6 +103,10 @@ export function CutsceneOverlay({
           </div>
           <div className="font-display text-sm font-extrabold text-white sm:text-base">
             {level.title}
+          </div>
+          <div className="mt-0.5 flex items-center gap-1 text-[11px] font-semibold text-emerald-300">
+            <Check className="h-3 w-3" aria-hidden="true" />
+            <span>{missionItemName}</span>
           </div>
         </div>
         <div className="h-6 w-px bg-white/15" />

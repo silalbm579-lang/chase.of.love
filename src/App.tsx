@@ -1,29 +1,52 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  Check,
+  Coins,
+  Eye,
+  Gift,
   Heart,
   Infinity as InfinityIcon,
   LogIn,
   LogOut,
   Magnet,
   Map,
+  Moon,
   Pause,
   Play,
   Rocket,
   RotateCcw,
+  ShieldCheck,
+  ShoppingBag,
   Sparkles,
+  Sun,
+  Sunset,
   Trophy,
+  User,
   Volume2,
   VolumeX,
-  X,
 } from 'lucide-react';
+import { AnimeEffectsOverlay } from './components/AnimeEffectsOverlay';
 import { CutsceneOverlay } from './components/CutsceneOverlay';
+import { GameOverModal } from './components/GameOverModal';
+import { LeaderboardModal } from './components/LeaderboardModal';
 import { LevelSelectModal } from './components/LevelSelectModal';
 import { LoadingScreen } from './components/LoadingScreen';
+import { ShopModal } from './components/ShopModal';
 import { WeddingSlideshow } from './components/WeddingSlideshow';
 import { useFirebase } from './contexts/FirebaseContext';
 import { ChaseGameEngine } from './game/ChaseGameEngine';
-import { LevelConfig, MODE_INFO, STORY_LEVELS } from './game/levels';
-import { HudSnapshot } from './game/types';
+import {
+  loadCameraView,
+  loadCoinBalance,
+  loadPlayerUpgrades,
+  PlayerUpgrades,
+  saveCameraView,
+  saveCoinBalance,
+  savePlayerUpgrades,
+  UpgradeDefinition,
+} from './game/economy';
+import { LevelConfig, STORY_LEVELS } from './game/levels';
+import { CameraViewMode, HudSnapshot } from './game/types';
 
 const STORY_PROGRESS_KEY = 'chase_of_love_story_progress_v1';
 
@@ -60,14 +83,18 @@ function loadStoryProgress(): StoredStoryProgress {
 }
 
 const INITIAL_HUD: HudSnapshot = {
-  phase: 'start',
+  phase: 'loading',
   gameMode: 'story',
   levelId: 1,
   levelTitle: STORY_LEVELS[0].title,
   targetDistance: STORY_LEVELS[0].targetDistance,
   score: 0,
   distance: 0,
+  runDuration: 0,
   hearts: 0,
+  runCoins: 0,
+  globalCoins: 0,
+  extraLives: 0,
   multiplier: 1,
   heartMeter: 0,
   magnetRemaining: 0,
@@ -77,6 +104,17 @@ const INITIAL_HUD: HudSnapshot = {
   surgeBanner: null,
   introBubble: null,
   cutsceneTime: 0,
+  crashFlash: 0,
+  goldFlash: 0,
+  cyanFlash: 0,
+  envFade: 0,
+  playFade: 0,
+  pickupSeq: 0,
+  comboSeq: 0,
+  missionItemLabel: null,
+  missionCollected: false,
+  timeOfDay: 'sunset',
+  cameraView: 'third-person',
   boyScreen: { x: 40, y: 45 },
   girlScreen: { x: 60, y: 45 },
 };
@@ -85,17 +123,25 @@ export default function App() {
   const mountRef = useRef<HTMLDivElement | null>(null);
   const engineRef = useRef<ChaseGameEngine | null>(null);
   const prevPhaseRef = useRef<HudSnapshot['phase']>('start');
+  const topCoinTargetRef = useRef<HTMLDivElement | null>(null);
+  const preRunBestRef = useRef<number>(0);
 
   const {
     user,
     profile,
-    leaderboard,
-    recentRuns,
+    highScores,
+    highScoresLoading,
+    highScoresError,
+    lastSavedScoreId,
+    saveScoreError,
+    playerName,
+    setPlayerName,
     authBusy,
     syncBusy,
     authError,
     signIn,
     signOut,
+    submitHighScore,
     saveRun,
   } = useFirebase();
 
@@ -106,8 +152,18 @@ export default function App() {
   const [showLeaderboard, setShowLeaderboard] = useState(false);
   const [showLevelSelect, setShowLevelSelect] = useState(false);
   const [showWeddingSlideshow, setShowWeddingSlideshow] = useState(false);
+  const [showShop, setShowShop] = useState(false);
+  const [isNewHighScore, setIsNewHighScore] = useState(false);
+  const [coinArriveSeq, setCoinArriveSeq] = useState(0);
 
+  const [coinBalance, setCoinBalance] = useState<number>(() => loadCoinBalance());
+  const [upgrades, setUpgrades] = useState<PlayerUpgrades>(() => loadPlayerUpgrades());
+  const [cameraView, setCameraView] = useState<CameraViewMode>(() => loadCameraView());
   const [storyProgress, setStoryProgress] = useState<StoredStoryProgress>(loadStoryProgress);
+
+  const handleCoinArrive = useCallback(() => {
+    setCoinArriveSeq((curr) => curr + 1);
+  }, []);
 
   useEffect(() => {
     try {
@@ -123,7 +179,11 @@ export default function App() {
 
     const engine = new ChaseGameEngine(
       container,
-      (snapshot) => setHud(snapshot),
+      (snapshot) => {
+        setHud(snapshot);
+        setCoinBalance(snapshot.globalCoins);
+        setCameraView(snapshot.cameraView);
+      },
       (lost) => setContextLost(lost)
     );
     engine.setInputEnabled(false);
@@ -135,12 +195,27 @@ export default function App() {
     };
   }, []);
 
-  // Sync completed or ended runs to Firestore and unlock next story level on completion
+  // Sync completed or ended runs to Firestore and track pre-run high score status
   useEffect(() => {
     const prev = prevPhaseRef.current;
     prevPhaseRef.current = hud.phase;
 
-    if (prev === 'playing' && (hud.phase === 'gameover' || hud.phase === 'levelcomplete')) {
+    if (prev !== 'playing' && prev !== 'crashing' && hud.phase === 'playing') {
+      preRunBestRef.current = Math.max(hud.highScore, profile?.highScore ?? 0);
+      setIsNewHighScore(false);
+      setCoinArriveSeq(0);
+    }
+
+    const isRunEnded =
+      (prev === 'playing' || prev === 'crashing') && hud.phase === 'gameover';
+    const isLevelFinished = prev === 'playing' && hud.phase === 'levelcomplete';
+
+    if (isRunEnded) {
+      setIsNewHighScore(hud.score > 0 && hud.score > preRunBestRef.current);
+      setCoinArriveSeq(0);
+    }
+
+    if (isRunEnded || isLevelFinished) {
       if (hud.phase === 'levelcomplete' && hud.gameMode === 'story' && hud.levelId) {
         const finishedId = hud.levelId;
         setStoryProgress((curr) => ({
@@ -151,6 +226,15 @@ export default function App() {
             : [...curr.completedLevels, finishedId],
         }));
       }
+
+      void submitHighScore({
+        score: hud.score,
+        distance: hud.distance,
+        runDuration: hud.runDuration,
+        hearts: hud.hearts,
+        levelId: hud.levelId ?? undefined,
+        gameMode: hud.gameMode,
+      });
 
       if (user) {
         void saveRun({
@@ -167,9 +251,13 @@ export default function App() {
     hud.levelId,
     hud.score,
     hud.distance,
+    hud.runDuration,
     hud.hearts,
     hud.multiplier,
+    hud.highScore,
+    profile?.highScore,
     user,
+    submitHighScore,
     saveRun,
   ]);
 
@@ -177,9 +265,13 @@ export default function App() {
   useEffect(() => {
     if (!engineRef.current) return;
     engineRef.current.setInputEnabled(
-      !isLoading && !showLeaderboard && !showLevelSelect && !showWeddingSlideshow
+      !isLoading && !showLeaderboard && !showLevelSelect && !showWeddingSlideshow && !showShop
     );
-  }, [isLoading, showLeaderboard, showLevelSelect, showWeddingSlideshow]);
+  }, [isLoading, showLeaderboard, showLevelSelect, showWeddingSlideshow, showShop]);
+
+  const handleLoadingSwoopStart = useCallback(() => {
+    engineRef.current?.finishLoadingIntro();
+  }, []);
 
   const handleLoadingComplete = useCallback(() => {
     setIsLoading(false);
@@ -197,6 +289,7 @@ export default function App() {
     setShowLeaderboard(false);
     setShowLevelSelect(false);
     setShowWeddingSlideshow(false);
+    setShowShop(false);
     setStoryProgress((curr) => ({ ...curr, selectedLevelId: level.id }));
     engineRef.current?.startLevel(level);
   };
@@ -205,11 +298,13 @@ export default function App() {
     setShowLeaderboard(false);
     setShowLevelSelect(false);
     setShowWeddingSlideshow(false);
+    setShowShop(false);
     engineRef.current?.startEndless();
   };
 
   const handleRetryCurrent = () => {
     setShowLeaderboard(false);
+    setShowShop(false);
     if (hud.gameMode === 'story' && activeRunningLevel) {
       engineRef.current?.startLevel(activeRunningLevel);
     } else {
@@ -240,7 +335,28 @@ export default function App() {
   const handleReturnToMenu = () => {
     setShowWeddingSlideshow(false);
     setShowLevelSelect(false);
+    setShowShop(false);
     engineRef.current?.returnToMenu();
+  };
+
+  const handlePurchaseUpgrade = (item: UpgradeDefinition) => {
+    if (upgrades[item.id] || coinBalance < item.cost) return;
+    const nextBalance = coinBalance - item.cost;
+    const nextUpgrades: PlayerUpgrades = {
+      ...upgrades,
+      [item.id]: true,
+    };
+    setCoinBalance(nextBalance);
+    setUpgrades(nextUpgrades);
+    saveCoinBalance(nextBalance);
+    savePlayerUpgrades(nextUpgrades);
+    engineRef.current?.syncEconomy(nextBalance, nextUpgrades);
+  };
+
+  const handleChangeCameraView = (view: CameraViewMode) => {
+    setCameraView(view);
+    saveCameraView(view);
+    engineRef.current?.setCameraView(view);
   };
 
   const handlePause = () => engineRef.current?.pauseGame();
@@ -251,15 +367,28 @@ export default function App() {
   };
 
   const bestScore = Math.max(hud.highScore, profile?.highScore ?? 0);
-  const selectedModeMeta = MODE_INFO[currentSelectedLevel.mode];
 
   return (
     <div className="relative w-full h-full overflow-hidden bg-[#180d1c] text-white">
       {/* Isolated WebGL Mount Container */}
       <div ref={mountRef} className="absolute inset-0 w-full h-full" />
 
-      {/* Custom 3D Urban Graffiti Loading Screen */}
-      {isLoading && <LoadingScreen onComplete={handleLoadingComplete} />}
+      {/* Subtle Anime Sakura Petals & High-Speed Edge Lines */}
+      <AnimeEffectsOverlay
+        phase={hud.phase}
+        speedKmh={hud.speedKmh}
+        cameraView={cameraView}
+        timeOfDay={hud.timeOfDay}
+        isLoading={isLoading}
+      />
+
+      {/* Cinematic 3D Sunset City & Hero Running Loading Intro */}
+      {isLoading && (
+        <LoadingScreen
+          onSwoopStart={handleLoadingSwoopStart}
+          onComplete={handleLoadingComplete}
+        />
+      )}
 
       {/* Context Lost Fallback */}
       {contextLost && (
@@ -283,65 +412,233 @@ export default function App() {
         </div>
       )}
 
-      {/* Active Gameplay HUD (hidden during levelcomplete cutscene so cutscene has clean frame) */}
-      {(hud.phase === 'playing' || hud.phase === 'paused' || hud.phase === 'gameover') && (
-        <header className="pointer-events-none absolute inset-x-0 top-0 z-20 flex flex-wrap items-start justify-between gap-3 p-4 sm:p-5">
-          {/* Score, Distance, Hearts & Multiplier */}
-          <div className="pointer-events-auto flex items-center gap-5 rounded-xl border border-white/15 bg-[#160d1c]/88 px-4 py-2.5">
-            <div>
-              <div className="text-[11px] font-medium text-rose-200/75">Score</div>
-              <div className="font-mono-tabular text-xl font-bold leading-tight text-white sm:text-2xl">
+      {/* Quick 1-Second Fade-In Transition from Menu into Gameplay */}
+      {hud.playFade > 0 && (
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0 z-35 bg-[#12071b]"
+          style={{ opacity: hud.playFade }}
+        />
+      )}
+
+      {/* Smooth Atmospheric Fade Transition on Environment Rotation */}
+      {hud.envFade > 0 && (
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0 z-25"
+          style={{
+            opacity: hud.envFade,
+            background:
+              hud.timeOfDay === 'night'
+                ? 'radial-gradient(circle at center, rgba(15, 23, 42, 0.72) 0%, rgba(6, 8, 31, 0.96) 100%)'
+                : hud.timeOfDay === 'sunset'
+                  ? 'radial-gradient(circle at center, rgba(251, 146, 60, 0.45) 0%, rgba(190, 24, 93, 0.78) 100%)'
+                  : 'radial-gradient(circle at center, rgba(186, 230, 253, 0.6) 0%, rgba(56, 189, 248, 0.85) 100%)',
+          }}
+        />
+      )}
+
+      {/* Bright Cyan Power-Up Screen Flash (Magnet / Jetpack activation) */}
+      {hud.cyanFlash > 0 && (
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0 z-25"
+          style={{
+            opacity: hud.cyanFlash,
+            background:
+              'radial-gradient(circle at center, rgba(165, 243, 252, 0.24) 22%, rgba(34, 211, 238, 0.65) 75%, rgba(6, 182, 212, 0.85) 100%)',
+          }}
+        />
+      )}
+
+      {/* Crash Impact Dark Red Vignette Flash (signals failure before Game Over modal) */}
+      {hud.crashFlash > 0 && (
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0 z-25"
+          style={{
+            opacity: hud.crashFlash,
+            background:
+              'radial-gradient(circle at center, rgba(127, 29, 29, 0.18) 18%, rgba(153, 27, 27, 0.72) 64%, rgba(69, 10, 10, 0.94) 100%)',
+          }}
+        />
+      )}
+
+      {/* Active Gameplay HUD (hidden during levelcomplete cutscene; top-right Total Coin Counter stays sharp above Game Over) */}
+      {(hud.phase === 'playing' ||
+        hud.phase === 'paused' ||
+        hud.phase === 'crashing' ||
+        hud.phase === 'gameover') && (
+        <header
+          className={`pointer-events-none absolute inset-x-0 top-0 flex flex-wrap items-start gap-3 p-4 sm:p-5 ${
+            hud.phase === 'gameover' && !showLeaderboard && !showLevelSelect && !showShop
+              ? 'z-40 justify-end'
+              : 'z-20 justify-between'
+          }`}
+        >
+          {/* Score, Distance, Coins, Hearts & Combo Multiplier (Gold HUD flash + score pop on reward) */}
+          {hud.phase !== 'gameover' && (
+          <div
+            className="pointer-events-auto relative flex items-center gap-5 overflow-hidden rounded-xl border bg-[#160d1c]/88 px-4 py-2.5 transition-colors duration-150"
+            style={{
+              borderColor:
+                hud.goldFlash > 0.05
+                  ? `rgba(250, 204, 21, ${0.4 + hud.goldFlash * 0.6})`
+                  : 'rgba(255, 255, 255, 0.15)',
+              boxShadow:
+                hud.goldFlash > 0.05
+                  ? `0 0 ${Math.round(14 + hud.goldFlash * 22)}px rgba(250, 204, 21, ${(hud.goldFlash * 0.65).toFixed(2)})`
+                  : undefined,
+            }}
+          >
+            {hud.goldFlash > 0.02 && (
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-0 bg-gradient-to-r from-amber-400/35 via-yellow-300/25 to-fuchsia-500/20"
+                style={{ opacity: hud.goldFlash }}
+              />
+            )}
+
+            <div className="relative">
+              <div className="text-[11px] font-medium text-amber-200/85">Score</div>
+              <div
+                key={`score-${hud.pickupSeq}-${hud.comboSeq}`}
+                className={`font-mono-tabular origin-left text-xl font-bold leading-tight sm:text-2xl ${
+                  hud.pickupSeq > 0 ? 'animate-score-pop text-amber-200' : 'text-white'
+                }`}
+              >
                 {hud.score.toLocaleString()}
               </div>
             </div>
 
-            <div className="h-8 w-px bg-white/15" />
+            <div className="relative h-8 w-px bg-white/15" />
 
-            <div className="flex items-center gap-4 text-xs sm:text-sm">
+            <div className="relative flex items-center gap-4 text-xs sm:text-sm">
               <div>
-                <div className="text-[11px] text-rose-200/75">Distance</div>
-                <div className="font-mono-tabular font-semibold text-amber-200">
+                <div className="text-[11px] text-sky-200/75">Distance</div>
+                <div className="font-mono-tabular font-semibold text-sky-200">
                   {hud.gameMode === 'story' && hud.targetDistance > 0
                     ? `${hud.distance} / ${hud.targetDistance} m`
                     : `${hud.distance} m`}
                 </div>
               </div>
               <div>
-                <div className="text-[11px] text-rose-200/75">Hearts</div>
-                <div className="font-mono-tabular flex items-center gap-1 font-semibold text-rose-300">
-                  <Heart className="h-3.5 w-3.5 fill-rose-500 text-rose-500" aria-hidden="true" />
+                <div className="text-[11px] text-amber-200/80">Coins</div>
+                <div className="font-mono-tabular flex items-center gap-1 font-bold text-amber-300">
+                  <Coins className="h-3.5 w-3.5 text-amber-300" aria-hidden="true" />
+                  <span>{hud.runCoins}</span>
+                </div>
+              </div>
+              <div>
+                <div className="text-[11px] text-fuchsia-200/80">Hearts</div>
+                <div className="font-mono-tabular flex items-center gap-1 font-bold text-fuchsia-300">
+                  <Heart
+                    className="h-3.5 w-3.5 fill-fuchsia-500 text-fuchsia-400"
+                    aria-hidden="true"
+                  />
                   <span>{hud.hearts}</span>
                 </div>
               </div>
               <div>
-                <div className="text-[11px] text-rose-200/75">Combo</div>
-                <div className="font-mono-tabular font-bold text-amber-300">x{hud.multiplier}</div>
+                <div className="text-[11px] text-amber-200/80">Combo</div>
+                <div
+                  key={`combo-${hud.comboSeq}`}
+                  className={`font-mono-tabular origin-center font-extrabold ${
+                    hud.comboSeq > 0
+                      ? 'animate-combo-pop text-yellow-300'
+                      : 'text-amber-300'
+                  }`}
+                >
+                  x{hud.multiplier}
+                </div>
+              </div>
+              <div>
+                <div className="text-[11px] text-sky-200/75">Sky</div>
+                <div className="flex items-center gap-1 font-semibold">
+                  {hud.timeOfDay === 'night' ? (
+                    <>
+                      <Moon className="h-3.5 w-3.5 text-cyan-300" aria-hidden="true" />
+                      <span className="text-cyan-200">Neon Night</span>
+                    </>
+                  ) : hud.timeOfDay === 'sunset' ? (
+                    <>
+                      <Sunset className="h-3.5 w-3.5 text-orange-300" aria-hidden="true" />
+                      <span className="text-pink-200">Anime Sunset</span>
+                    </>
+                  ) : (
+                    <>
+                      <Sun className="h-3.5 w-3.5 text-sky-300" aria-hidden="true" />
+                      <span className="text-sky-200">Day</span>
+                    </>
+                  )}
+                </div>
               </div>
             </div>
           </div>
+          )}
 
-          {/* Live Story Progress / Heart Meter */}
+          {/* Live Story Progress / Heart Meter (Gold HUD flash + Gold-Magenta meter) */}
+          {hud.phase !== 'gameover' && (
           <div className="pointer-events-none order-3 w-full max-w-md sm:order-2 sm:w-72 md:w-80">
-            <div className="rounded-xl border border-white/15 bg-[#160d1c]/88 px-4 py-2.5">
-              <div className="flex items-center justify-between gap-2 text-xs font-medium text-rose-100">
+            <div
+              className="relative overflow-hidden rounded-xl border bg-[#160d1c]/88 px-4 py-2.5 transition-colors duration-150"
+              style={{
+                borderColor:
+                  hud.goldFlash > 0.05
+                    ? `rgba(250, 204, 21, ${0.35 + hud.goldFlash * 0.55})`
+                    : 'rgba(255, 255, 255, 0.15)',
+                boxShadow:
+                  hud.goldFlash > 0.05
+                    ? `0 0 ${Math.round(10 + hud.goldFlash * 18)}px rgba(250, 204, 21, ${(hud.goldFlash * 0.5).toFixed(2)})`
+                    : undefined,
+              }}
+            >
+              <div className="flex items-center justify-between gap-2 text-xs font-medium text-fuchsia-100">
                 <span className="truncate">
                   {hud.gameMode === 'story' && hud.levelId
                     ? `Lv ${hud.levelId}: ${hud.levelTitle}`
                     : 'Catching Her'}
                 </span>
-                <span className="font-mono-tabular shrink-0 text-rose-300">
+                <span className="font-mono-tabular shrink-0 font-bold text-amber-300">
                   {hud.heartMeter}%
                 </span>
               </div>
               <div className="mt-1.5 h-2.5 w-full overflow-hidden rounded-full bg-white/10">
                 <div
-                  className="h-full rounded-full bg-gradient-to-r from-rose-500 via-pink-400 to-amber-300 transition-[width] duration-150"
+                  className="h-full rounded-full bg-gradient-to-r from-fuchsia-500 via-pink-400 to-amber-300 transition-[width] duration-150"
                   style={{ width: `${hud.heartMeter}%` }}
                 />
               </div>
 
-              {(hud.magnetRemaining > 0 || hud.jetpackRemaining > 0) && (
-                <div className="mt-2 flex items-center gap-4 text-xs">
+              {(hud.missionItemLabel ||
+                hud.magnetRemaining > 0 ||
+                hud.jetpackRemaining > 0 ||
+                hud.extraLives > 0) && (
+                <div className="mt-2 flex flex-wrap items-center gap-4 text-xs">
+                  {hud.missionItemLabel && (
+                    <div
+                      className={`flex items-center gap-1.5 font-semibold ${
+                        hud.missionCollected ? 'text-emerald-300' : 'text-cyan-300'
+                      }`}
+                    >
+                      {hud.missionCollected ? (
+                        <Check className="h-3.5 w-3.5" aria-hidden="true" />
+                      ) : (
+                        <Gift className="h-3.5 w-3.5" aria-hidden="true" />
+                      )}
+                      <span>
+                        {hud.missionCollected
+                          ? `${hud.missionItemLabel} Collected`
+                          : `Find: ${hud.missionItemLabel}`}
+                      </span>
+                    </div>
+                  )}
+                  {hud.extraLives > 0 && (
+                    <div className="flex items-center gap-1.5 font-medium text-emerald-300">
+                      <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span>Extra Life Ready</span>
+                    </div>
+                  )}
                   {hud.magnetRemaining > 0 && (
                     <div className="flex items-center gap-1.5 font-medium text-sky-300">
                       <Magnet className="h-3.5 w-3.5" aria-hidden="true" />
@@ -358,17 +655,47 @@ export default function App() {
               )}
             </div>
           </div>
+          )}
 
-          {/* Mute & Pause Actions */}
+          {/* Top-Right Total Coin Counter + Mute & Pause Actions */}
           <div className="pointer-events-auto order-2 flex items-center gap-2 sm:order-3">
-            <button
-              type="button"
-              onClick={handleToggleMute}
-              aria-label={muted ? 'Unmute sound' : 'Mute sound'}
-              className="flex h-10 w-10 items-center justify-center rounded-xl border border-white/15 bg-[#160d1c]/88 text-rose-100 transition-colors hover:bg-[#2a1836] focus-visible:outline-2 focus-visible:outline-rose-400"
+            <div
+              ref={topCoinTargetRef}
+              aria-label={`Total coins: ${coinBalance.toLocaleString()}`}
+              className={`flex h-10 items-center gap-2 rounded-xl border bg-[#160d1c]/92 px-3 transition-shadow ${
+                coinArriveSeq > 0
+                  ? 'border-yellow-300/80 shadow-[0_0_24px_rgba(250,204,21,0.55)]'
+                  : 'border-amber-300/45 shadow-[0_0_16px_rgba(251,191,36,0.24)]'
+              }`}
             >
-              {muted ? <VolumeX className="h-4 w-4" /> : <Volume2 className="h-4 w-4" />}
-            </button>
+              <span
+                key={`top-coin-icon-${coinArriveSeq}`}
+                className={`flex h-6 w-6 items-center justify-center rounded-full bg-gradient-to-br from-yellow-300 via-amber-400 to-amber-600 text-[#1b1024] shadow-[0_0_10px_rgba(250,204,21,0.85)] ${
+                  coinArriveSeq > 0 ? 'animate-combo-pop' : ''
+                }`}
+              >
+                <Coins className="h-3.5 w-3.5" aria-hidden="true" />
+              </span>
+              <span
+                key={`top-coin-val-${coinArriveSeq}`}
+                className={`font-mono-tabular text-sm font-extrabold ${
+                  coinArriveSeq > 0 ? 'animate-score-pop text-yellow-200' : 'text-amber-200'
+                }`}
+              >
+                {coinBalance.toLocaleString()}
+              </span>
+            </div>
+
+            {hud.phase !== 'gameover' && (
+              <button
+                type="button"
+                onClick={handleToggleMute}
+                aria-label={muted ? 'Unmute sound' : 'Mute sound'}
+                className="flex h-10 w-10 items-center justify-center rounded-xl border border-white/15 bg-[#160d1c]/88 text-rose-100 transition-colors hover:bg-[#2a1836] focus-visible:outline-2 focus-visible:outline-rose-400"
+              >
+                {muted ? <VolumeX className="h-4 w-4" /> : <Volume2 className="h-4 w-4" />}
+              </button>
+            )}
             {hud.phase === 'playing' && (
               <button
                 type="button"
@@ -429,175 +756,236 @@ export default function App() {
         </div>
       )}
 
-      {/* Start Screen Overlay */}
-      {hud.phase === 'start' && !showLeaderboard && !showLevelSelect && !showWeddingSlideshow && (
-        <div className="absolute inset-0 z-30 flex items-center justify-center overflow-y-auto bg-[#180d1c]/60 p-4">
-          <div className="w-full max-w-xl rounded-2xl border border-white/15 bg-[#1b1024]/95 p-6 shadow-2xl sm:p-7">
-            <div className="flex items-center justify-between text-xs font-medium text-rose-200/80">
-              <span>30-Level Romantic Story Adventure</span>
-              {bestScore > 0 && (
-                <span className="font-mono-tabular text-amber-200">
-                  Best: {bestScore.toLocaleString()}
-                </span>
-              )}
-            </div>
+      {/* Sleek Cinematic Mobile-Style Main Menu (Unobstructed 3D World Panning Behind) */}
+      {!isLoading &&
+        hud.phase === 'start' &&
+        !showLeaderboard &&
+        !showLevelSelect &&
+        !showWeddingSlideshow &&
+        !showShop && (
+          <div className="animate-menu-enter pointer-events-none absolute inset-0 z-30 flex flex-col justify-between">
+            {/* Subtle edge scrims so HUD stays razor-sharp over Day/Sunset/Night without hiding 3D center */}
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-x-0 top-0 h-36 bg-gradient-to-b from-[#12071b]/78 via-[#12071b]/32 to-transparent"
+            />
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-x-0 bottom-0 h-52 bg-gradient-to-t from-[#12071b]/88 via-[#12071b]/42 to-transparent"
+            />
 
-            <h1 className="font-display mt-2 text-4xl font-extrabold tracking-tight text-white sm:text-5xl text-balance">
-              Chase of Love
-            </h1>
-
-            <p className="mt-2 text-sm leading-relaxed text-rose-100/85">
-              Sprint through 30 unique romantic destinations across Easy, Medium, and Hard modes—win
-              her heart chapter by chapter from a single rose to forever.
-            </p>
-
-            {/* Current Story Chapter Card */}
-            <div className="mt-4 rounded-xl border border-rose-400/30 bg-rose-500/10 p-4">
-              <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                <span className="font-bold uppercase tracking-wider text-amber-200">
-                  {selectedModeMeta.label} · {selectedModeMeta.theme}
-                </span>
-                <span className="font-mono-tabular text-rose-200/85">
-                  {storyProgress.completedLevels.length}/30 Completed
-                </span>
-              </div>
-              <div className="mt-1.5 flex items-center justify-between gap-3">
-                <div className="min-w-0">
-                  <div className="truncate font-display text-lg font-bold text-white">
-                    Level {currentSelectedLevel.id}: {currentSelectedLevel.title}
-                  </div>
-                  <div className="truncate text-xs text-rose-100/80">
-                    {currentSelectedLevel.location} · Goal: {currentSelectedLevel.targetDistance} m
-                  </div>
+            {/* Top HUD Row: Brand/Audio (Left) · Level Indicator (Center) · Coin Balance (Right) */}
+            <header className="relative z-10 grid grid-cols-3 items-start gap-2 p-4 sm:p-6">
+              {/* Top-Left: Stylized Game Title & Quick Audio/Account Icons */}
+              <div className="pointer-events-auto flex flex-col items-start gap-2.5">
+                <div>
+                  <h1 className="font-display text-xl font-extrabold tracking-tight text-white drop-shadow-[0_2px_10px_rgba(0,0,0,0.65)] sm:text-3xl">
+                    Chase of Love
+                  </h1>
+                  {bestScore > 0 && (
+                    <div className="font-mono-tabular text-xs font-semibold text-amber-200/95 drop-shadow-[0_1px_6px_rgba(0,0,0,0.8)]">
+                      Best {bestScore.toLocaleString()}
+                    </div>
+                  )}
                 </div>
-                {storyProgress.completedLevels.includes(30) && (
+
+                <div className="flex items-center gap-2">
                   <button
                     type="button"
-                    onClick={() => {
-                      engineRef.current?.startWeddingMusic();
-                      setShowWeddingSlideshow(true);
-                    }}
-                    className="flex shrink-0 items-center gap-1.5 rounded-lg border border-amber-300/40 bg-amber-500/20 px-3 py-1.5 text-xs font-bold text-amber-200 transition-colors hover:bg-amber-500/30"
+                    onClick={handleToggleMute}
+                    aria-label={muted ? 'Unmute sound' : 'Mute sound'}
+                    title={muted ? 'Unmute sound' : 'Mute sound'}
+                    className="flex h-11 w-11 items-center justify-center rounded-xl border border-white/20 bg-[#1a0d26]/85 text-rose-100 shadow-[0_0_16px_rgba(244,63,94,0.28)] transition-transform hover:scale-105 hover:border-rose-300/60 focus-visible:outline-2 focus-visible:outline-rose-300"
                   >
-                    <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
-                    <span>Wedding</span>
+                    {muted ? <VolumeX className="h-4 w-4" /> : <Volume2 className="h-4 w-4" />}
                   </button>
-                )}
-              </div>
-            </div>
 
-            {/* Primary Story & Endless Actions */}
-            <div className="mt-4 flex flex-col gap-2.5 sm:flex-row">
-              <button
-                type="button"
-                onClick={() => handlePlayStoryLevel(currentSelectedLevel)}
-                className="flex flex-1 items-center justify-center gap-2 rounded-xl bg-rose-500 px-5 py-3.5 text-base font-bold text-white transition-colors hover:bg-rose-400 focus-visible:outline-2 focus-visible:outline-rose-300"
-              >
-                <Play className="h-5 w-5 fill-current" aria-hidden="true" />
-                <span>Play Level {currentSelectedLevel.id}</span>
-              </button>
+                  <button
+                    type="button"
+                    onClick={() => setShowLeaderboard(true)}
+                    aria-label="Open Leaderboard"
+                    title="Global Top 10 Leaderboard"
+                    className="flex h-11 w-11 items-center justify-center rounded-xl border border-amber-300/45 bg-[#1a0d26]/85 text-amber-300 shadow-[0_0_18px_rgba(251,191,36,0.32)] transition-transform hover:scale-105 hover:border-amber-200 focus-visible:outline-2 focus-visible:outline-amber-300"
+                  >
+                    <Trophy className="h-4 w-4" />
+                  </button>
 
-              <button
-                type="button"
-                onClick={() => setShowLevelSelect(true)}
-                className="flex items-center justify-center gap-2 rounded-xl border border-amber-300/35 bg-amber-500/15 px-4 py-3.5 text-sm font-bold text-amber-200 transition-colors hover:bg-amber-500/25"
-              >
-                <Map className="h-4 w-4" aria-hidden="true" />
-                <span>30 Levels</span>
-              </button>
-            </div>
-
-            <div className="mt-2.5 flex items-center gap-2.5">
-              <button
-                type="button"
-                onClick={handleStartEndless}
-                className="flex flex-1 items-center justify-center gap-2 rounded-xl border border-white/15 bg-white/[0.06] px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-white/[0.12]"
-              >
-                <InfinityIcon className="h-4 w-4 text-rose-300" aria-hidden="true" />
-                <span>Endless Chase Mode</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={handleToggleMute}
-                aria-label={muted ? 'Unmute sound' : 'Mute sound'}
-                className="flex h-10 w-11 shrink-0 items-center justify-center rounded-xl border border-white/15 bg-white/[0.06] text-rose-100 transition-colors hover:bg-white/[0.12] focus-visible:outline-2 focus-visible:outline-rose-300"
-              >
-                {muted ? <VolumeX className="h-4 w-4" /> : <Volume2 className="h-4 w-4" />}
-              </button>
-            </div>
-
-            {/* Controls Summary */}
-            <div className="mt-4 grid grid-cols-2 gap-3 rounded-xl border border-white/10 bg-white/[0.04] p-3.5 text-xs text-rose-100/85">
-              <div>
-                <div className="font-semibold text-white">Desktop Controls</div>
-                <div className="mt-1 text-rose-100/75">Left / Right (A / D): Lanes</div>
-                <div className="text-rose-100/75">Up / W / Space: Jump</div>
-                <div className="text-rose-100/75">Down / S: Slide under arches</div>
-              </div>
-              <div>
-                <div className="font-semibold text-white">Mobile & Power-Ups</div>
-                <div className="mt-1 text-rose-100/75">Swipe in any direction</div>
-                <div className="text-rose-100/75">Love Magnet: Pulls hearts (5s)</div>
-                <div className="text-rose-100/75">Cupid Jetpack: Fly above traffic</div>
-              </div>
-            </div>
-
-            {/* Cloud Account & Leaderboard Strip */}
-            <div className="mt-3.5 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-white/10 bg-white/[0.03] px-3.5 py-2.5 text-xs">
-              {user ? (
-                <>
-                  <div className="min-w-0">
-                    <div className="truncate font-semibold text-white">
-                      {profile?.displayName || user.displayName || 'Runner'}
-                    </div>
-                    <div className="font-mono-tabular text-rose-200/75">
-                      {profile
-                        ? `${profile.totalRuns} runs · ${profile.totalHearts} hearts`
-                        : 'Cloud sync active'}
-                    </div>
-                  </div>
-                  <div className="flex shrink-0 items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() => setShowLeaderboard(true)}
-                      className="flex items-center gap-1.5 rounded-lg border border-amber-300/30 bg-amber-500/15 px-3 py-1.5 font-semibold text-amber-200 transition-colors hover:bg-amber-500/25"
-                    >
-                      <Trophy className="h-3.5 w-3.5" aria-hidden="true" />
-                      <span>Leaderboard</span>
-                    </button>
+                  {user ? (
                     <button
                       type="button"
                       onClick={signOut}
                       disabled={authBusy}
                       aria-label="Sign out"
-                      className="flex h-8 w-8 items-center justify-center rounded-lg border border-white/15 bg-white/[0.05] text-rose-100 transition-colors hover:bg-white/[0.12] disabled:opacity-50"
+                      title="Sign out"
+                      className="flex h-11 w-11 items-center justify-center rounded-xl border border-white/15 bg-[#1a0d26]/85 text-rose-100/85 transition-transform hover:scale-105 hover:border-white/40 disabled:opacity-50"
                     >
-                      <LogOut className="h-3.5 w-3.5" />
+                      <LogOut className="h-4 w-4" />
                     </button>
-                  </div>
-                </>
-              ) : (
-                <>
-                  <span className="text-rose-100/80">
-                    Sign in to save high scores & join leaderboard
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={signIn}
+                      disabled={authBusy}
+                      aria-label="Google Sign In"
+                      title="Sign in with Google"
+                      className="flex h-11 w-11 items-center justify-center rounded-xl border border-sky-300/40 bg-[#1a0d26]/85 text-sky-200 shadow-[0_0_16px_rgba(56,189,248,0.28)] transition-transform hover:scale-105 hover:border-sky-200 disabled:opacity-50"
+                    >
+                      <LogIn className="h-4 w-4" />
+                    </button>
+                  )}
+                </div>
+                {authError && (
+                  <p className="max-w-[200px] text-xs font-medium text-rose-200 drop-shadow">
+                    {authError}
+                  </p>
+                )}
+              </div>
+
+              {/* Top-Center: Sleek Level Indicator */}
+              <div className="pointer-events-auto flex justify-center">
+                <button
+                  type="button"
+                  onClick={() => setShowLevelSelect(true)}
+                  aria-label={`Level ${currentSelectedLevel.id}: ${currentSelectedLevel.title}. Open levels`}
+                  className="group flex flex-col items-center rounded-2xl border border-rose-300/40 bg-[#170b22]/85 px-5 py-2 text-center shadow-[0_0_26px_rgba(244,63,94,0.34)] transition-transform hover:scale-105 hover:border-rose-300/75 focus-visible:outline-2 focus-visible:outline-rose-300"
+                >
+                  <span className="font-display text-lg font-extrabold tracking-tight whitespace-nowrap text-white sm:text-xl">
+                    Level {currentSelectedLevel.id}
                   </span>
+                  <span className="max-w-[140px] truncate text-[11px] font-medium text-rose-200/90 sm:max-w-[200px]">
+                    {currentSelectedLevel.title}
+                  </span>
+                </button>
+              </div>
+
+              {/* Top-Right: Persistent Coin Balance with Gold Coin Icon */}
+              <div className="pointer-events-auto flex justify-end">
+                <button
+                  type="button"
+                  onClick={() => setShowShop(true)}
+                  aria-label={`${coinBalance} coins. Open shop`}
+                  className="flex items-center gap-2.5 rounded-2xl border border-amber-300/50 bg-[#170b22]/88 px-3.5 py-2 shadow-[0_0_24px_rgba(251,191,36,0.35)] transition-transform hover:scale-105 hover:border-amber-200 focus-visible:outline-2 focus-visible:outline-amber-300 sm:px-4"
+                >
+                  <span className="flex h-7 w-7 items-center justify-center rounded-full bg-gradient-to-br from-yellow-300 via-amber-400 to-amber-600 text-[#1b1024] shadow-[0_0_12px_rgba(250,204,21,0.85)]">
+                    <Coins className="h-4 w-4" aria-hidden="true" />
+                  </span>
+                  <span className="font-mono-tabular text-base font-extrabold text-amber-200 sm:text-lg">
+                    {coinBalance.toLocaleString()}
+                  </span>
+                </button>
+              </div>
+            </header>
+
+            {/* Bottom Controls: Center Massive Glowing PLAY + Glowing Action Icons · Bottom-Right Camera Toggle */}
+            <footer className="relative z-10 flex items-end justify-between p-5 sm:p-7">
+              {/* Left spacer to keep PLAY anchored dead-center */}
+              <div className="w-12 shrink-0 sm:w-14" aria-hidden="true" />
+
+              {/* Center-Bottom: Massive Glowing Pulsing PLAY Button + Glowing Feature Icons */}
+              <div className="pointer-events-auto flex flex-col items-center gap-4">
+                <button
+                  type="button"
+                  onClick={() => handlePlayStoryLevel(currentSelectedLevel)}
+                  className="animate-play-cta flex h-16 min-w-[220px] items-center justify-center gap-3 rounded-2xl border-2 border-amber-200/80 bg-gradient-to-r from-rose-500 via-pink-500 to-amber-400 px-10 font-display text-2xl font-extrabold tracking-wider whitespace-nowrap text-white transition-transform hover:scale-[1.04] active:scale-[0.98] focus-visible:outline-2 focus-visible:outline-amber-200 sm:h-[72px] sm:min-w-[260px]"
+                >
+                  <Play className="h-7 w-7 fill-current drop-shadow" aria-hidden="true" />
+                  <span className="drop-shadow-[0_2px_4px_rgba(0,0,0,0.35)]">PLAY</span>
+                </button>
+
+                {/* Sleek Glowing Icon Buttons + Prominent Leaderboard Action */}
+                <div className="flex flex-wrap items-center justify-center gap-3">
                   <button
                     type="button"
-                    onClick={signIn}
-                    disabled={authBusy}
-                    className="flex items-center gap-1.5 rounded-lg border border-white/15 bg-white/[0.08] px-3 py-1.5 font-semibold text-white transition-colors hover:bg-white/[0.15] disabled:opacity-50"
+                    onClick={() => setShowLevelSelect(true)}
+                    aria-label="Levels"
+                    title="30 Story Levels"
+                    className="flex h-13 w-13 items-center justify-center rounded-2xl border border-amber-300/55 bg-[#1b0d26]/90 text-amber-300 shadow-[0_0_22px_rgba(251,191,36,0.4)] transition-transform hover:-translate-y-0.5 hover:scale-105 hover:border-amber-200 focus-visible:outline-2 focus-visible:outline-amber-300"
                   >
-                    <LogIn className="h-3.5 w-3.5" aria-hidden="true" />
-                    <span>{authBusy ? 'Signing in...' : 'Google Sign In'}</span>
+                    <Map className="h-6 w-6" aria-hidden="true" />
                   </button>
-                </>
-              )}
-            </div>
-            {authError && <p className="mt-2 text-xs text-rose-300">{authError}</p>}
+
+                  <button
+                    type="button"
+                    onClick={() => setShowShop(true)}
+                    aria-label="Shop"
+                    title="Upgrade Shop"
+                    className="flex h-13 w-13 items-center justify-center rounded-2xl border border-cyan-300/55 bg-[#1b0d26]/90 text-cyan-300 shadow-[0_0_22px_rgba(34,211,238,0.42)] transition-transform hover:-translate-y-0.5 hover:scale-105 hover:border-cyan-200 focus-visible:outline-2 focus-visible:outline-cyan-300"
+                  >
+                    <ShoppingBag className="h-6 w-6" aria-hidden="true" />
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={handleStartEndless}
+                    aria-label="Endless Chase Mode"
+                    title="Endless Chase Mode"
+                    className="flex h-13 w-13 items-center justify-center rounded-2xl border border-fuchsia-400/55 bg-[#1b0d26]/90 text-fuchsia-300 shadow-[0_0_22px_rgba(232,121,249,0.42)] transition-transform hover:-translate-y-0.5 hover:scale-105 hover:border-fuchsia-200 focus-visible:outline-2 focus-visible:outline-fuchsia-300"
+                  >
+                    <InfinityIcon className="h-6 w-6" aria-hidden="true" />
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setShowLeaderboard(true)}
+                    className="flex h-13 items-center gap-2 rounded-2xl border border-amber-300/60 bg-[#1b0d26]/92 px-4 text-sm font-bold whitespace-nowrap text-amber-200 shadow-[0_0_22px_rgba(251,191,36,0.42)] transition-transform hover:-translate-y-0.5 hover:scale-105 hover:border-amber-200 focus-visible:outline-2 focus-visible:outline-amber-300"
+                  >
+                    <Trophy className="h-5 w-5 text-amber-300" aria-hidden="true" />
+                    <span>Leaderboard</span>
+                  </button>
+
+                  {storyProgress.completedLevels.includes(30) && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        engineRef.current?.startWeddingMusic();
+                        setShowWeddingSlideshow(true);
+                      }}
+                      aria-label="Wedding Finale"
+                      title="Wedding Memories"
+                      className="flex h-13 w-13 items-center justify-center rounded-2xl border border-rose-300/60 bg-[#1b0d26]/90 text-rose-300 shadow-[0_0_22px_rgba(244,63,94,0.48)] transition-transform hover:-translate-y-0.5 hover:scale-105 hover:border-rose-200 focus-visible:outline-2 focus-visible:outline-rose-300"
+                    >
+                      <Sparkles className="h-6 w-6" aria-hidden="true" />
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {/* Bottom-Right Corner: Small Glowing Camera View Toggle Icon Button */}
+              <div className="pointer-events-auto shrink-0">
+                <button
+                  type="button"
+                  onClick={() =>
+                    handleChangeCameraView(
+                      cameraView === 'first-person' ? 'third-person' : 'first-person'
+                    )
+                  }
+                  aria-label={
+                    cameraView === 'first-person'
+                      ? 'Switch to Third-Person Camera'
+                      : 'Switch to First-Person POV Camera'
+                  }
+                  title={
+                    cameraView === 'first-person'
+                      ? 'Camera: First-Person POV (Tap to switch)'
+                      : 'Camera: Third-Person (Tap to switch)'
+                  }
+                  aria-pressed={cameraView === 'first-person'}
+                  className={`flex h-12 w-12 items-center justify-center rounded-2xl border bg-[#1b0d26]/90 transition-transform hover:scale-105 focus-visible:outline-2 ${
+                    cameraView === 'first-person'
+                      ? 'border-cyan-300/70 text-cyan-300 shadow-[0_0_20px_rgba(34,211,238,0.48)] focus-visible:outline-cyan-300'
+                      : 'border-rose-300/55 text-rose-200 shadow-[0_0_20px_rgba(244,63,94,0.38)] focus-visible:outline-rose-300'
+                  }`}
+                >
+                  {cameraView === 'first-person' ? (
+                    <Eye className="h-5 w-5" aria-hidden="true" />
+                  ) : (
+                    <User className="h-5 w-5" aria-hidden="true" />
+                  )}
+                </button>
+              </div>
+            </footer>
           </div>
-        </div>
-      )}
+        )}
 
       {/* Level Complete Romantic Cutscene Overlay */}
       {hud.phase === 'levelcomplete' &&
@@ -658,109 +1046,32 @@ export default function App() {
       )}
 
       {/* Game Over Screen Overlay */}
-      {hud.phase === 'gameover' && !showLeaderboard && !showLevelSelect && (
-        <div className="absolute inset-0 z-30 flex items-center justify-center bg-[#180d1c]/75 p-4">
-          <div className="w-full max-w-md rounded-2xl border border-white/15 bg-[#1b1024]/96 p-7 shadow-2xl sm:p-8">
-            <div className="flex items-center justify-between text-xs font-medium text-rose-300">
-              <span>
-                {hud.gameMode === 'story' && activeRunningLevel
-                  ? `Level ${activeRunningLevel.id} Interrupted`
-                  : 'Run Ended'}
-              </span>
-              {user && (
-                <span className="text-rose-200/80">
-                  {syncBusy ? 'Saving to cloud...' : 'Saved to cloud'}
-                </span>
-              )}
-            </div>
-            <h2 className="font-display mt-1 text-3xl font-extrabold text-white">
-              Almost Caught Her!
-            </h2>
-            <p className="mt-1.5 text-sm text-rose-100/80">
-              {hud.gameMode === 'story' && activeRunningLevel
-                ? `Only ${Math.max(0, activeRunningLevel.targetDistance - hud.distance)} m left to reach the ending of "${activeRunningLevel.title}".`
-                : 'You stumbled in the boulevard rush, but the love letter is still safe in your hand.'}
-            </p>
+      {hud.phase === 'gameover' && !showLeaderboard && !showLevelSelect && !showShop && (
+        <GameOverModal
+          hud={hud}
+          activeRunningLevel={activeRunningLevel}
+          bestScore={bestScore}
+          isNewHighScore={isNewHighScore}
+          syncBusy={syncBusy}
+          saveScoreError={saveScoreError}
+          savedName={playerName.trim() || user?.displayName?.trim() || 'Anonymous'}
+          topCoinTargetRef={topCoinTargetRef}
+          onCoinArrive={handleCoinArrive}
+          onRetry={handleRetryCurrent}
+          onOpenStoryMap={() => setShowLevelSelect(true)}
+          onMainMenu={handleReturnToMenu}
+          onOpenLeaderboard={() => setShowLeaderboard(true)}
+        />
+      )}
 
-            <div className="mt-5 grid grid-cols-2 gap-3 rounded-xl border border-white/10 bg-white/[0.04] p-4">
-              <div>
-                <div className="text-xs text-rose-200/75">Final Score</div>
-                <div className="font-mono-tabular mt-0.5 text-2xl font-bold text-white">
-                  {hud.score.toLocaleString()}
-                </div>
-              </div>
-              <div>
-                <div className="text-xs text-rose-200/75">High Score</div>
-                <div className="font-mono-tabular mt-0.5 text-2xl font-bold text-amber-300">
-                  {bestScore.toLocaleString()}
-                </div>
-              </div>
-              <div>
-                <div className="text-xs text-rose-200/75">Distance Traveled</div>
-                <div className="font-mono-tabular mt-0.5 text-lg font-semibold text-rose-100">
-                  {hud.distance} m
-                </div>
-              </div>
-              <div>
-                <div className="text-xs text-rose-200/75">Hearts Collected</div>
-                <div className="font-mono-tabular mt-0.5 flex items-center gap-1.5 text-lg font-semibold text-rose-300">
-                  <Heart className="h-4 w-4 fill-rose-500 text-rose-500" aria-hidden="true" />
-                  <span>{hud.hearts}</span>
-                </div>
-              </div>
-            </div>
-
-            <div className="mt-5 flex flex-col gap-2.5">
-              <button
-                type="button"
-                onClick={handleRetryCurrent}
-                className="flex w-full items-center justify-center gap-2 rounded-xl bg-rose-500 px-6 py-3.5 text-base font-bold text-white transition-colors hover:bg-rose-400 focus-visible:outline-2 focus-visible:outline-rose-300"
-              >
-                <RotateCcw className="h-4 w-4" aria-hidden="true" />
-                <span>{hud.gameMode === 'story' ? 'Retry Level' : 'Play Again'}</span>
-              </button>
-
-              <div className="grid grid-cols-2 gap-2.5">
-                <button
-                  type="button"
-                  onClick={() => setShowLevelSelect(true)}
-                  className="flex items-center justify-center gap-1.5 rounded-xl border border-white/15 bg-white/[0.06] px-4 py-2.5 text-xs font-semibold text-rose-100 transition-colors hover:bg-white/[0.12]"
-                >
-                  <Map className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>Story Map</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={handleReturnToMenu}
-                  className="rounded-xl border border-white/15 bg-white/[0.06] px-4 py-2.5 text-xs font-semibold text-white transition-colors hover:bg-white/[0.12]"
-                >
-                  Main Menu
-                </button>
-              </div>
-
-              {user ? (
-                <button
-                  type="button"
-                  onClick={() => setShowLeaderboard(true)}
-                  className="flex w-full items-center justify-center gap-2 rounded-xl border border-amber-300/30 bg-amber-500/15 px-5 py-2.5 text-sm font-semibold text-amber-200 transition-colors hover:bg-amber-500/25"
-                >
-                  <Trophy className="h-4 w-4" aria-hidden="true" />
-                  <span>View Leaderboard</span>
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  onClick={signIn}
-                  disabled={authBusy}
-                  className="flex w-full items-center justify-center gap-2 rounded-xl border border-white/15 bg-white/[0.06] px-5 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-white/[0.12] disabled:opacity-50"
-                >
-                  <LogIn className="h-4 w-4" aria-hidden="true" />
-                  <span>{authBusy ? 'Signing in...' : 'Sign in with Google to Save Score'}</span>
-                </button>
-              )}
-            </div>
-          </div>
-        </div>
+      {/* Upgrade Shop Modal */}
+      {showShop && (
+        <ShopModal
+          coinBalance={coinBalance}
+          upgrades={upgrades}
+          onPurchase={handlePurchaseUpgrade}
+          onClose={() => setShowShop(false)}
+        />
       )}
 
       {/* 30-Level Story Map Modal */}
@@ -790,95 +1101,18 @@ export default function App() {
         />
       )}
 
-      {/* Cloud Leaderboard & Recent Runs Modal */}
-      {showLeaderboard && user && (
-        <div className="absolute inset-0 z-40 flex items-center justify-center bg-[#180d1c]/82 p-4">
-          <div className="w-full max-w-lg rounded-2xl border border-white/15 bg-[#1b1024]/98 p-6 shadow-2xl sm:p-7">
-            <div className="flex items-center justify-between gap-4">
-              <div>
-                <div className="text-xs font-medium text-amber-300">Sunset Boulevard Top 10</div>
-                <h2 className="font-display text-2xl font-bold text-white">Runner Leaderboard</h2>
-              </div>
-              <button
-                type="button"
-                onClick={() => setShowLeaderboard(false)}
-                aria-label="Close leaderboard"
-                className="flex h-9 w-9 items-center justify-center rounded-xl border border-white/15 bg-white/[0.06] text-rose-100 transition-colors hover:bg-white/[0.14]"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-
-            <div className="mt-4 max-h-60 overflow-y-auto rounded-xl border border-white/10 bg-white/[0.03]">
-              {leaderboard.length === 0 ? (
-                <div className="p-6 text-center text-sm text-rose-100/70">
-                  No scores recorded yet. Complete a run to claim the top spot!
-                </div>
-              ) : (
-                <div className="divide-y divide-white/10">
-                  {leaderboard.map((entry, idx) => {
-                    const isMe = entry.uid === user.uid;
-                    return (
-                      <div
-                        key={entry.id}
-                        className={`flex items-center justify-between gap-3 px-4 py-2.5 text-sm ${
-                          isMe ? 'bg-rose-500/15' : ''
-                        }`}
-                      >
-                        <div className="flex min-w-0 items-center gap-3">
-                          <span className="font-mono-tabular w-6 text-xs font-bold text-amber-300">
-                            #{idx + 1}
-                          </span>
-                          <span className="truncate font-semibold text-white">
-                            {entry.displayName}
-                            {isMe ? ' (You)' : ''}
-                          </span>
-                        </div>
-                        <div className="flex shrink-0 items-center gap-4 text-xs">
-                          <span className="font-mono-tabular text-rose-200/80">
-                            {entry.bestDistance} m
-                          </span>
-                          <span className="font-mono-tabular font-bold text-amber-200">
-                            {entry.highScore.toLocaleString()}
-                          </span>
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
-
-            {recentRuns.length > 0 && (
-              <div className="mt-4">
-                <div className="text-xs font-semibold text-rose-200/80">Your Recent Runs</div>
-                <div className="mt-2 grid grid-cols-1 gap-1.5 text-xs">
-                  {recentRuns.slice(0, 3).map((r) => (
-                    <div
-                      key={r.id}
-                      className="flex items-center justify-between rounded-lg border border-white/10 bg-white/[0.03] px-3 py-1.5"
-                    >
-                      <span className="font-mono-tabular font-semibold text-white">
-                        {r.score.toLocaleString()} pts
-                      </span>
-                      <span className="font-mono-tabular text-rose-200/75">
-                        {r.distance} m · {r.hearts} hearts · x{r.maxMultiplier}
-                      </span>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )}
-
-            <button
-              type="button"
-              onClick={() => setShowLeaderboard(false)}
-              className="mt-5 w-full rounded-xl bg-rose-500 px-5 py-3 text-sm font-bold text-white transition-colors hover:bg-rose-400"
-            >
-              Back
-            </button>
-          </div>
-        </div>
+      {/* Global Top 10 Leaderboard Modal */}
+      {showLeaderboard && (
+        <LeaderboardModal
+          scores={highScores}
+          loading={highScoresLoading}
+          error={highScoresError}
+          playerName={playerName}
+          defaultDisplayName={user?.displayName}
+          lastSavedScoreId={lastSavedScoreId}
+          onChangePlayerName={setPlayerName}
+          onClose={() => setShowLeaderboard(false)}
+        />
       )}
     </div>
   );

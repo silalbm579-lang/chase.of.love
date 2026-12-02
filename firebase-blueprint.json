@@ -159,9 +159,63 @@
         "maxMultiplier",
         "createdAt"
       ]
+    },
+    "HighScore": {
+      "title": "HighScore",
+      "description": "Global run high score entry saved to the highScores collection with obfuscated score and anti-cheat metadata.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40,
+          "description": "Player display name or 'Anonymous'."
+        },
+        "metricCode": {
+          "type": "integer",
+          "description": "Obfuscated monotonically scaled score value."
+        },
+        "chk": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 32,
+          "description": "Integrity verification checksum for the run payload."
+        },
+        "distVal": {
+          "type": "integer",
+          "description": "Distance traveled in meters."
+        },
+        "hrtsVal": {
+          "type": "integer",
+          "description": "Hearts collected during the run."
+        },
+        "durSec": {
+          "type": "number",
+          "description": "Active run duration in seconds."
+        },
+        "levelId": {
+          "type": "integer",
+          "description": "Story level ID if played in story mode."
+        },
+        "gameMode": {
+          "type": "string",
+          "enum": ["story", "endless"],
+          "description": "Mode played during the run."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the score was recorded."
+        }
+      },
+      "required": ["name", "metricCode", "chk", "distVal", "durSec", "createdAt"]
     }
   },
   "firestore": {
+    "/highScores/{scoreId}": {
+      "schema": { "$ref": "#/entities/HighScore" },
+      "description": "Global leaderboard scores recorded at the end of each run."
+    },
     "/players/{userId}": {
       "schema": { "$ref": "#/entities/PlayerProfile" },
       "description": "Owner-only player profile and career statistics."

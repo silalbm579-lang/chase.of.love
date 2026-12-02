@@ -97,6 +97,42 @@ export class ParticlePool {
     }
   }
 
+  /**
+   * Emits a low-profile horizontal dust ring at the runner's feet for jump takeoff and landing impact.
+   */
+  public spawnDustPuff(
+    x: number,
+    y: number,
+    z: number,
+    count: number,
+    spreadSpeed = 3.0,
+    life = 0.42,
+    r = 0.96,
+    g = 0.88,
+    b = 0.82
+  ): void {
+    const len = this.slots.length;
+    for (let i = 0; i < count; i++) {
+      const slot = this.slots[this.cursor];
+      this.cursor = (this.cursor + 1) % len;
+      slot.active = true;
+      slot.life = 0;
+      slot.maxLife = life * (0.75 + Math.random() * 0.45);
+      slot.x = x + (Math.random() - 0.5) * 0.45;
+      slot.y = y + Math.random() * 0.08;
+      slot.z = z + (Math.random() - 0.5) * 0.35;
+
+      const angle = (i / count) * Math.PI * 2 + (Math.random() - 0.5) * 0.4;
+      const horizSpeed = spreadSpeed * (0.6 + Math.random() * 0.55);
+      slot.vx = Math.cos(angle) * horizSpeed;
+      slot.vy = 0.6 + Math.random() * (spreadSpeed * 0.45);
+      slot.vz = Math.sin(angle) * horizSpeed;
+      slot.r = r;
+      slot.g = g;
+      slot.b = b;
+    }
+  }
+
   public update(dt: number, worldScrollSpeed: number): void {
     let anyDirty = false;
     for (let i = 0; i < this.slots.length; i++) {
